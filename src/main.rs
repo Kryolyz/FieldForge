@@ -13,8 +13,18 @@ use bevy_egui::EguiPlugin;
 
 fn main() {
     let mut args = std::env::args_os().skip(1);
-    if args.next().as_deref() == Some(std::ffi::OsStr::new("--export-step-demo")) {
-        if let Err(error) = step_export::run_demo(args) {
+    let command = args.next();
+    let result = match command.as_deref().and_then(|s| s.to_str()) {
+        Some("--export-step-demo") => Some(step_export::run_demo(args)),
+        Some("--export-step") => Some(step_export::run_project_export(args)),
+        Some(_) => {
+            eprintln!("Unknown argument. Use --export-step <project.fforge.json> <output.step> or launch without arguments.");
+            std::process::exit(1);
+        }
+        None => None,
+    };
+    if let Some(result) = result {
+        if let Err(error) = result {
             eprintln!("STEP export failed: {error}");
             std::process::exit(1);
         }

@@ -84,9 +84,24 @@ shape without calculating coordinates by hand. Preserve existing Boolean tools.
 
 Sketches, general simultaneous constraint solving, arbitrary topology-based
 face/edge references, tangency, assemblies, expression language, and new Boolean
-operators. Existing STEP limitations for unsupported primitives and smooth
-operations remain explicit.
+operators. SDF smooth operations remain outside analytic STEP support; all current
+primitives and ordinary Booleans have an analytic export path.
 
 ## Delivery notes
 
 Implementation and verification results will be recorded here as work lands.
+
+### Analytic STEP milestone
+
+- All five current primitives export as analytic CAD solids, with ordinary
+  Booleans, nested rigid transforms, and resolved document constraints.
+- Export validates topology and closed shells, reimports the temporary STEP file,
+  and checks solid count and volume before replacing the destination.
+- Added a headless project-export command and a constrained mounting-plate example.
+- Smooth SDF blends are rejected explicitly; reconstruction and CAD fillets are
+  separate future milestones.
+- See [STEP export](step-export.md) for supported features, setup, and verification.
+- Verification completed: 11 Rust tests; the full STEP round-trip suite (including
+  the mounting-plate example and analytic circular edges); formatting and diff
+  whitespace checks. The example also exports successfully using automatic
+  Python-environment discovery. Third-party CAD importer testing remains pending.

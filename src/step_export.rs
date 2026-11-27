@@ -9,6 +9,33 @@ use crate::scene::tesselate::resources::PrimitiveType;
 use crate::scene::tesselate::shapes::BooleanOperation;
 use crate::ui::resources::{Tree, TreeNode};
 
+/// Export a saved, constraint-resolved document without starting the viewport.
+pub fn run_project_export(mut args: impl Iterator<Item = OsString>) -> Result<(), String> {
+    let usage = "usage: fieldforge --export-step <project.fforge.json> <output.step>";
+    let project = args.next().ok_or(usage)?;
+    let output = args.next().ok_or(usage)?;
+    if args.next().is_some() {
+        return Err(usage.into());
+    }
+    if std::fs::metadata(&project)
+        .map_err(|e| format!("Could not open project: {e}"))?
+        .len()
+        > 10_000_000
+    {
+        return Err("Project exceeds 10 MB".into());
+    }
+    let text =
+        std::fs::read_to_string(&project).map_err(|e| format!("Could not read project: {e}"))?;
+    let document = crate::editor::Document::parse(&text)?;
+    export(
+        &document.tree,
+        Path::new(&output),
+        document.millimetres_per_unit as f64,
+    )?;
+    println!("Wrote {}", Path::new(&output).display());
+    Ok(())
+}
+
 pub fn run_demo(mut args: impl Iterator<Item = OsString>) -> Result<(), String> {
     let usage = "usage: fieldforge --export-step-demo <output.step> <millimetres-per-scene-unit>";
     let output = args.next().ok_or(usage)?;
@@ -53,7 +80,8 @@ impl PreparedStep {
         if !millimetres_per_unit.is_finite() || millimetres_per_unit <= 0.0 {
             return Err("Millimetres per scene unit must be finite and positive.".into());
         }
-        let root = encode_node(&tree.root)?.ok_or("Add a shape before exporting.")?;
+        let root = encode_node(&tree.root, millimetres_per_unit)?
+            .ok_or("Add a shape before exporting.")?;
         Ok(Self(
             json!({ "millimetres_per_unit": millimetres_per_unit, "root": root }),
         ))
@@ -113,27 +141,41 @@ fn python_executable() -> OsString {
     "python".into()
 }
 
-fn encode_node(node: &TreeNode) -> Result<Option<Value>, String> {
+fn encode_node(node: &TreeNode, scale: f64) -> Result<Option<Value>, String> {
+    let dimension = |value: f32, label: &str| -> Result<f64, String> {
+        let value = value as f64;
+        if !value.is_finite() || value <= 0.0 {
+            return Err(format!(
+                "node {:?}: {label} must be finite and positive",
+                node.name
+            ));
+        }
+        let scaled = value * scale;
+        if !scaled.is_finite() || scaled <= 1e-6 {
+            return Err(format!("node {:?}: {label} must be finite and greater than 0.000001 mm after unit conversion", node.name));
+        }
+        Ok(value)
+    };
     let primitive = match node.primitive_type {
         PrimitiveType::None => Value::Null,
         PrimitiveType::Sphere => {
-            json!({ "kind": "sphere", "radius": node.dimensions.sphere_radius })
+            json!({ "kind": "sphere", "radius": dimension(node.dimensions.sphere_radius, "radius")? })
         }
-        PrimitiveType::Cuboid => json!({ "kind": "cuboid", "dimensions": node.dimensions.size }),
+        PrimitiveType::Cuboid | PrimitiveType::Wedge => json!({
+            "kind": if node.primitive_type == PrimitiveType::Cuboid { "cuboid" } else { "wedge" },
+            "dimensions": [dimension(node.dimensions.size[0], "width")?, dimension(node.dimensions.size[1], "height")?, dimension(node.dimensions.size[2], "depth")?]
+        }),
         PrimitiveType::Cylinder => {
-            json!({ "kind": "cylinder", "radius": node.dimensions.cylinder_radius, "height": node.dimensions.cylinder_height })
+            json!({ "kind": "cylinder", "radius": dimension(node.dimensions.cylinder_radius, "radius")?, "height": dimension(node.dimensions.cylinder_height, "height")? })
         }
-        primitive => {
-            return Err(format!(
-                "node {:?} uses unsupported STEP primitive {primitive:?}",
-                node.name
-            ))
+        PrimitiveType::Pyramid => {
+            json!({ "kind": "pyramid", "base_width": dimension(node.dimensions.size[0], "base width")?, "height": dimension(node.dimensions.size[1], "height")? })
         }
     };
     let mut children = Vec::new();
     if node.operation != BooleanOperation::None {
         for child in &node.children {
-            if let Some(child) = encode_node(child)? {
+            if let Some(child) = encode_node(child, scale)? {
                 children.push(child);
             }
         }
@@ -143,6 +185,15 @@ fn encode_node(node: &TreeNode) -> Result<Option<Value>, String> {
         return Ok(None);
     }
 
+    if node.operation.is_smooth()
+        && operands > 1
+        && (!node.blend_radius.is_finite() || node.blend_radius < 0.0)
+    {
+        return Err(format!(
+            "node {:?}: blend radius must be finite and non-negative",
+            node.name
+        ));
+    }
     let operation = match node.effective_operation() {
         BooleanOperation::None | BooleanOperation::Union => "union",
         BooleanOperation::Intersection => "intersection",
@@ -151,14 +202,24 @@ fn encode_node(node: &TreeNode) -> Result<Option<Value>, String> {
         _ if operands == 1 => "union",
         operation => {
             return Err(format!(
-                "node {:?} uses unsupported STEP operation {operation:?}",
+                "node {:?} uses {operation:?}. Analytic STEP does not support SDF blends yet; use an ordinary Boolean operation or set its blend radius to zero.",
                 node.name
             ))
         }
     };
     let translation = node.transform.translation.as_dvec3();
     let rotation = node.transform.rotation.as_dquat();
-    if !translation.is_finite() || !rotation.is_finite() || rotation.length_squared() == 0.0 {
+    if node.transform.scale != Vec3::ONE {
+        return Err(format!(
+            "node {:?}: transform scaling is unsupported; edit primitive dimensions instead",
+            node.name
+        ));
+    }
+    if !translation.is_finite()
+        || !(translation * scale).is_finite()
+        || !rotation.is_finite()
+        || rotation.length_squared() == 0.0
+    {
         return Err(format!(
             "node {:?} has an invalid rigid transform",
             node.name
@@ -173,4 +234,103 @@ fn encode_node(node: &TreeNode) -> Result<Option<Value>, String> {
         "rotation_xyzw": rotation.normalize().to_array(),
         "children": children
     })))
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::resources::Dimensions;
+
+    fn tree(kind: PrimitiveType) -> Tree {
+        Tree {
+            root: TreeNode {
+                name: "Test object".into(),
+                primitive_type: kind,
+                ..Default::default()
+            },
+        }
+    }
+    fn error(tree: &Tree, scale: f64) -> String {
+        match PreparedStep::new(tree, scale) {
+            Ok(_) => panic!("export should be rejected"),
+            Err(error) => error,
+        }
+    }
+    #[test]
+    fn all_primitives_encode_actual_dimensions_and_keep_pyramid_origin() {
+        for kind in PrimitiveType::iter().filter(|kind| *kind != PrimitiveType::None) {
+            let mut t = tree(kind);
+            t.root.dimensions = Dimensions {
+                size: [3.0, 5.0, 7.0],
+                sphere_radius: 2.0,
+                cylinder_radius: 1.5,
+                cylinder_height: 8.0,
+            };
+            let prepared = PreparedStep::new(&t, 2.5).unwrap();
+            let primitive = &prepared.0["root"]["primitive"];
+            match kind {
+                PrimitiveType::Cuboid | PrimitiveType::Wedge => {
+                    assert_eq!(primitive["dimensions"], json!([3.0, 5.0, 7.0]))
+                }
+                PrimitiveType::Pyramid => {
+                    assert_eq!(primitive["base_width"], 3.0);
+                    assert_eq!(primitive["height"], 5.0);
+                }
+                PrimitiveType::Sphere => assert_eq!(primitive["radius"], 2.0),
+                PrimitiveType::Cylinder => {
+                    assert_eq!(primitive["radius"], 1.5);
+                    assert_eq!(primitive["height"], 8.0);
+                }
+                PrimitiveType::None => unreachable!(),
+            }
+            assert_eq!(prepared.0["root"]["translation"], json!([0.0, 0.0, 0.0]));
+        }
+    }
+    #[test]
+    fn invalid_geometry_is_rejected_before_serializing_or_launching_python() {
+        for scale in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            assert!(error(&tree(PrimitiveType::Sphere), scale).contains("Millimetres"));
+        }
+        for value in [0.0, -1.0, f32::NAN, f32::INFINITY] {
+            let mut t = tree(PrimitiveType::Wedge);
+            t.root.dimensions.size[2] = value;
+            assert!(error(&t, 1.0).contains("depth"));
+        }
+        assert!(error(&tree(PrimitiveType::Cuboid), 1e-7).contains("after unit conversion"));
+        let mut t = tree(PrimitiveType::Sphere);
+        t.root.transform.translation.x = f32::INFINITY;
+        assert!(error(&t, 1.0).contains("rigid transform"));
+        t.root.transform = Transform::IDENTITY;
+        t.root.transform.rotation = Quat::from_xyzw(0., 0., 0., 0.);
+        assert!(error(&t, 1.0).contains("rigid transform"));
+        t.root.transform = Transform::from_scale(Vec3::splat(2.));
+        assert!(error(&t, 1.0).contains("edit primitive dimensions"));
+    }
+    #[test]
+    fn smooth_blends_are_explicitly_rejected_but_zero_radius_and_single_operands_are_exact() {
+        let mut t = tree(PrimitiveType::Sphere);
+        t.root.operation = BooleanOperation::SmoothUnion;
+        assert!(PreparedStep::new(&t, 1.0).is_ok());
+        t.root.add_child(TreeNode {
+            primitive_type: PrimitiveType::Sphere,
+            ..Default::default()
+        });
+        assert!(error(&t, 1.0).contains("SDF blends"));
+        t.root.blend_radius = 0.;
+        assert!(PreparedStep::new(&t, 1.0).is_ok());
+        t.root.blend_radius = f64::NAN;
+        assert!(error(&t, 1.0).contains("blend radius"));
+    }
+    #[test]
+    fn ignore_children_skips_invalid_disabled_operands_and_empty_groups() {
+        let mut t = tree(PrimitiveType::Cuboid);
+        t.root.operation = BooleanOperation::None;
+        let mut child = TreeNode {
+            primitive_type: PrimitiveType::Sphere,
+            ..Default::default()
+        };
+        child.dimensions.sphere_radius = -1.;
+        t.root.add_child(child);
+        assert!(PreparedStep::new(&t, 1.0).is_ok());
+        assert!(error(&Tree::new("Empty"), 1.0).contains("Add a shape"));
+    }
 }

@@ -53,7 +53,7 @@ impl StepExportPanel {
         let requested = ui
             .add_enabled_ui(self.pending.is_none(), |ui| {
                 ui.button("Export STEP…")
-                    .on_hover_text("Save the current scene as a STEP AP242 solid")
+                    .on_hover_text("Save exact CAD solids as STEP AP242. Supports all primitives and ordinary Booleans. SDF smooth blends are not yet supported.")
                     .clicked()
             })
             .inner;
