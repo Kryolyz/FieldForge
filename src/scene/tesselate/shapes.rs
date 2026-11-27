@@ -17,7 +17,7 @@ impl Sphere {
         Sphere {
             bbox: BoundingBox::new(
                 &na::geometry::Point3::new(-radius, -radius, -radius),
-                &na::geometry::Point3::new(radius, radius, radius)
+                &na::geometry::Point3::new(radius, radius, radius),
             ),
             radius,
         }
@@ -48,7 +48,7 @@ impl Cuboid {
         Cuboid {
             bbox: BoundingBox::new(
                 &na::geometry::Point3::new(-half_dims.x, -half_dims.y, -half_dims.z),
-                &na::geometry::Point3::new(half_dims.x, half_dims.y, half_dims.z)
+                &na::geometry::Point3::new(half_dims.x, half_dims.y, half_dims.z),
             ),
             dimensions,
         }
@@ -103,7 +103,7 @@ impl Cylinder {
         Cylinder {
             bbox: BoundingBox::new(
                 &na::geometry::Point3::new(-radius, -height / 2.0, -radius),
-                &na::geometry::Point3::new(radius, height / 2.0, radius)
+                &na::geometry::Point3::new(radius, height / 2.0, radius),
             ),
             radius,
             height,
@@ -137,7 +137,6 @@ impl ImplicitFunction<f64> for Cylinder {
     }
 }
 
-
 pub struct Wedge {
     pub bbox: BoundingBox<f64>,
     pub width: f64,
@@ -150,7 +149,7 @@ impl Wedge {
         Wedge {
             bbox: BoundingBox::new(
                 &na::geometry::Point3::new(-width / 1.0, -depth, -height / 1.0),
-                &na::geometry::Point3::new(width / 1.0, depth, height / 1.0)
+                &na::geometry::Point3::new(width / 1.0, depth, height / 1.0),
             ),
             width,
             height,
@@ -191,7 +190,6 @@ impl ImplicitFunction<f64> for Wedge {
     }
 }
 
-
 pub struct Pyramid {
     pub bbox: BoundingBox<f64>,
     pub base_width: f64,
@@ -203,7 +201,7 @@ impl Pyramid {
         Pyramid {
             bbox: BoundingBox::new(
                 &na::geometry::Point3::new(-base_width / 2.0, 0.0, -base_width / 2.0),
-                &na::geometry::Point3::new(base_width / 2.0, height, base_width / 2.0)
+                &na::geometry::Point3::new(base_width / 2.0, height, base_width / 2.0),
             ),
             base_width,
             height,
@@ -240,8 +238,6 @@ impl ImplicitFunction<f64> for Pyramid {
     }
 }
 
-
-
 pub fn union(d1: f64, d2: f64) -> f64 {
     d1.min(d2)
 }
@@ -264,8 +260,6 @@ pub fn smooth_difference(d1: f64, d2: f64, k: f64) -> f64 {
     d1 * (1.0 - h) - d2 * h + k * h * (1.0 - h)
 }
 
-
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, IntoPrimitive, TryFromPrimitive, Hash)]
 #[repr(u32)]
 pub enum BooleanOperation {
@@ -278,71 +272,94 @@ pub enum BooleanOperation {
     Union,
 }
 
-pub struct CompoundShape<'a> {
-    pub root: &'a TreeNode,
+const SMOOTHING_DISTANCE: f64 = 0.5;
+
+pub struct CompoundShape {
+    primitive: Option<Box<dyn ImplicitFunction<f64>>>,
+    children: Vec<Self>,
+    operation: BooleanOperation,
+    local_to_parent: na::Isometry3<f64>,
+    bbox: BoundingBox<f64>,
 }
 
-impl<'a> CompoundShape<'a> {
-    pub fn new(root: &TreeNode) -> CompoundShape {
-        CompoundShape { root }
+impl CompoundShape {
+    pub fn new(node: &TreeNode) -> Option<Self> {
+        let primitive: Option<Box<dyn ImplicitFunction<f64>>> = match node.primitive_type {
+            PrimitiveType::Sphere => Some(Box::new(Sphere::new(1.0))),
+            PrimitiveType::Cuboid => Some(Box::new(Cuboid::new(na::Vector3::new(1.0, 1.0, 1.0)))),
+            PrimitiveType::Cylinder => Some(Box::new(Cylinder::new(0.5, 2.0))),
+            PrimitiveType::Wedge => Some(Box::new(Wedge::new(1.0, 1.0, 1.0))),
+            PrimitiveType::Pyramid => Some(Box::new(Pyramid::new(1.0, 1.0))),
+            PrimitiveType::None => None,
+        };
+        let operation = node.operation;
+        let children: Vec<_> = if operation == BooleanOperation::None {
+            Vec::new()
+        } else {
+            node.children.iter().filter_map(Self::new).collect()
+        };
+        let mut bounds = primitive
+            .iter()
+            .map(|shape| shape.bbox())
+            .chain(children.iter().map(|child| &child.bbox));
+        let mut bbox = bounds.next()?.clone();
+        for operand in bounds {
+            bbox = bbox.union(operand);
+            if operation == BooleanOperation::SmoothUnion {
+                bbox.dilate(SMOOTHING_DISTANCE);
+            }
+        }
+
+        let translation = node.transform.translation.as_dvec3();
+        let rotation = node.transform.rotation.as_dquat();
+        let local_to_parent = na::Isometry3::from_parts(
+            na::Translation3::new(translation.x, translation.y, translation.z),
+            na::UnitQuaternion::new_normalize(na::Quaternion::new(
+                rotation.w, rotation.x, rotation.y, rotation.z,
+            )),
+        );
+        let bbox = bbox.transform(&local_to_parent.to_homogeneous());
+        Some(Self {
+            primitive,
+            children,
+            operation,
+            local_to_parent,
+            bbox,
+        })
+    }
+}
+
+impl ImplicitFunction<f64> for CompoundShape {
+    fn bbox(&self) -> &BoundingBox<f64> {
+        &self.bbox
     }
 
-    pub fn value(&self, p: &na::Point3<f64>) -> f64 {
-        self.evaluate_node(&self.root, p)
-    }
-
-    fn evaluate_node(&self, node: &TreeNode, p: &na::Point3<f64>) -> f64 {
-        let mut result = self.evaluate_primitive(node, p);
-        for child in &node.children {
-            let child_value = self.evaluate_node(child, p);
-            result = match node.operation {
+    fn value(&self, p: &na::Point3<f64>) -> f64 {
+        let local_point = self.local_to_parent.inverse_transform_point(p);
+        let mut children = self.children.iter();
+        let mut result = match &self.primitive {
+            Some(primitive) => primitive.value(&local_point),
+            None => children.next().expect("nonempty shape").value(&local_point),
+        };
+        for child in children {
+            let child_value = child.value(&local_point);
+            result = match self.operation {
                 BooleanOperation::Union => union(result, child_value),
                 BooleanOperation::Intersection => intersection(result, child_value),
                 BooleanOperation::Difference => difference(result, child_value),
-                BooleanOperation::SmoothUnion => smooth_union(result, child_value, 0.5),
-                BooleanOperation::SmoothIntersection => smooth_intersection(result, child_value, 0.5),
-                BooleanOperation::SmoothDifference => smooth_difference(result, child_value, 0.5),
+                BooleanOperation::SmoothUnion => {
+                    smooth_union(result, child_value, SMOOTHING_DISTANCE)
+                }
+                BooleanOperation::SmoothIntersection => {
+                    smooth_intersection(result, child_value, SMOOTHING_DISTANCE)
+                }
+                BooleanOperation::SmoothDifference => {
+                    smooth_difference(result, child_value, SMOOTHING_DISTANCE)
+                }
                 BooleanOperation::None => result,
             };
         }
         result
-    }
-
-    fn evaluate_primitive(&self, node: &TreeNode, p: &na::Point3<f64>) -> f64 {
-        match node.primitive_type {
-            PrimitiveType::Sphere => {
-                let sphere = Sphere::new(1.0); // You can adjust the parameters as needed
-                sphere.value(p)
-            }
-            PrimitiveType::Cuboid => {
-                let cuboid = Cuboid::new(na::Vector3::new(1.0, 1.0, 1.0)); // Adjust parameters as needed
-                cuboid.value(p)
-            }
-            PrimitiveType::Cylinder => {
-                let cylinder = Cylinder::new(0.5, 2.0); // Adjust parameters as needed
-                cylinder.value(p)
-            }
-            PrimitiveType::Wedge => {
-                let wedge = Wedge::new(1.0, 1.0, 1.0); // Adjust parameters as needed
-                wedge.value(p)
-            }
-            PrimitiveType::Pyramid => {
-                let pyramid = Pyramid::new(1.0, 1.0); // Adjust parameters as needed
-                pyramid.value(p)
-            }
-            PrimitiveType::None => f64::MAX, // Default value for None
-        }
-    }
-}
-
-impl<'a> ImplicitFunction<f64> for CompoundShape<'a> {
-    fn bbox(&self) -> &BoundingBox<f64> {
-        // Calculate the bounding box for the compound shape
-        &self.root.bbox
-    }
-
-    fn value(&self, p: &na::Point3<f64>) -> f64 {
-        self.evaluate_node(&self.root, p)
     }
 
     fn normal(&self, p: &na::Point3<f64>) -> na::Vector3<f64> {
@@ -356,6 +373,8 @@ impl<'a> ImplicitFunction<f64> for CompoundShape<'a> {
         let ny = self.value(&(p + dy)) - self.value(&(p - dy));
         let nz = self.value(&(p + dz)) - self.value(&(p - dz));
 
-        na::Vector3::new(nx, ny, nz).normalize()
+        na::Vector3::new(nx, ny, nz)
+            .try_normalize(1e-12)
+            .unwrap_or_else(na::Vector3::z)
     }
 }

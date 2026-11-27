@@ -1,8 +1,5 @@
 use num_enum::{IntoPrimitive, TryFromPrimitive};
 use std::convert::TryFrom;
-use std::hash::{Hash, Hasher};
-use tessellation::{BoundingBox, ImplicitFunction};
-use nalgebra as na;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, IntoPrimitive, TryFromPrimitive, Hash)]
 #[repr(u32)]
@@ -14,7 +11,6 @@ pub enum PrimitiveType {
     Wedge,
     Pyramid,
 }
-
 
 impl PrimitiveType {
     pub fn iter() -> impl Iterator<Item = PrimitiveType> {

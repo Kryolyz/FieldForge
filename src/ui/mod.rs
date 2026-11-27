@@ -1,9 +1,8 @@
 use bevy::prelude::*;
 pub mod resources;
 use bevy::window::PrimaryWindow;
-use bevy_egui::egui::{self, Ui};
+use bevy_egui::egui;
 use bevy_egui::EguiContexts;
-// use nalgebra::Point3;
 use resources::{Tree, TreeNode};
 
 #[derive(Default, Resource)]
@@ -15,7 +14,6 @@ pub struct OccupiedScreenSpace {
 }
 
 use crate::scene::inputs::components::Main3DCameraMarker;
-// use crate::scene::inputs::resources::CameraTarget;
 use crate::scene::tesselate::resources::PrimitiveType;
 use crate::scene::tesselate::RegenerateSceneEvent;
 
@@ -24,15 +22,8 @@ pub struct UiPlugin;
 impl Plugin for UiPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(Update, update_camera_transform_system)
-            .insert_resource(resources::Tree {
-                root: resources::TreeNode {
-                    name: "Root".to_string(),
-                    collapsed: false,
-                    children: vec![],
-                    ..default()
-                },
-            })
-            .add_systems(Update, ui_example_system);
+            .insert_resource(Tree::new("Root"))
+            .add_systems(Update, object_tree_editor);
     }
 }
 
@@ -76,160 +67,194 @@ fn update_camera_transform_system(
     }
 }
 
-fn ui_example_system(
+fn object_tree_editor(
     mut regenerate_scene_event_writer: EventWriter<RegenerateSceneEvent>,
     mut contexts: EguiContexts,
     mut occupied_screen_space: ResMut<OccupiedScreenSpace>,
     mut distance_field_tree: ResMut<Tree>,
 ) {
-    // let ctx = contexts.try_ctx_mut();
-    let ctx = match contexts.try_ctx_mut() {
-        Some(ctx) => ctx,
-        None => {
-            eprintln!("EguiContexts is uninitialized. Expected during shutdown.");
-            return;
-        }
+    let Some(ctx) = contexts.try_ctx_mut() else {
+        return;
     };
 
-    let mut do_trigger_regeneration = false;
-
+    let mut geometry_changed = false;
+    let root = &mut distance_field_tree.root;
     occupied_screen_space.left = egui::SidePanel::left("left_panel")
         .resizable(true)
         .show(ctx, |ui| {
             ui.label("Object Tree");
-
-            // Display the tree structure
-            display_tree(
-                ui,
-                &mut distance_field_tree.root,
-                0,
-                &mut do_trigger_regeneration,
-            );
-
-            ui.allocate_rect(ui.available_rect_before_wrap(), egui::Sense::hover());
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                display_tree(ui, root, false, &mut geometry_changed);
+            });
         })
         .response
         .rect
         .width();
 
-    if do_trigger_regeneration {
-        let event = RegenerateSceneEvent;
-        regenerate_scene_event_writer.send(event);
+    if geometry_changed {
+        regenerate_scene_event_writer.send(RegenerateSceneEvent);
     }
-
-    occupied_screen_space.right = 0.0;
-    occupied_screen_space.top = 0.0;
-    occupied_screen_space.bottom = 0.0;
 }
 
 fn display_tree(
     ui: &mut egui::Ui,
     node: &mut TreeNode,
-    level: u32,
-    do_trigger_regeneration: &mut bool,
-) {
-    // let mut do_trigger_regeneration = false;
-    ui.horizontal(|ui| {
-        ui.add_space(level as f32 * 10.0);
-        ui.vertical(|ui| {
-            ui.horizontal(|ui| {
-                let arrow = if node.collapsed { "▶" } else { "▼" };
-                if ui.button(arrow).clicked() {
-                    node.collapsed = !node.collapsed;
-                }
-                ui.label("Name:");
-                ui.text_edit_singleline(&mut node.name);
-            });
-
-            if !node.collapsed {
-                // Delete button
-                if ui.button("Delete").clicked() {
-                    node.marked_for_deletion = true;
-                }
-                // Dropdown menu for selecting primitive_type
-                egui::ComboBox::from_id_source(ui.id().with(&node))
-                    .selected_text(format!("{:?}", node.primitive_type))
-                    .show_ui(ui, |ui| {
-                        for primitive in PrimitiveType::iter() {
-                            if ui.selectable_value(
-                                &mut node.primitive_type,
-                                primitive,
-                                format!("{:?}", primitive),
-                            ).changed() {
-                                *do_trigger_regeneration = true;
-                            }
-                        }
-                    });
-
-                // Editable text fields for translation
-                ui.horizontal(|ui| {
-                    ui.label("Translation:");
-                    ui.add(
-                        egui::DragValue::new(&mut node.transform.translation.x)
-                            .speed(0.1)
-                            .prefix("x: "),
-                    );
-                    ui.add(
-                        egui::DragValue::new(&mut node.transform.translation.y)
-                            .speed(0.1)
-                            .prefix("y: "),
-                    );
-                    ui.add(
-                        egui::DragValue::new(&mut node.transform.translation.z)
-                            .speed(0.1)
-                            .prefix("z: "),
-                    );
-                });
-
-                // Convert quaternion to Euler angles
-                let (mut yaw, mut pitch, mut roll) =
-                    node.transform.rotation.to_euler(EulerRot::YXZ);
-
-                // Editable text fields for rotation (Euler angles)
-                ui.horizontal(|ui| {
-                    ui.label("Rotation:");
-                    ui.add(egui::DragValue::new(&mut yaw).speed(0.1).prefix("Yaw: "));
-                    ui.add(
-                        egui::DragValue::new(&mut pitch)
-                            .speed(0.1)
-                            .prefix("Pitch: "),
-                    );
-                    ui.add(egui::DragValue::new(&mut roll).speed(0.1).prefix("Roll: "));
-                });
-
-                // Update the quaternion based on edited Euler angles
-                node.transform.rotation = Quat::from_euler(EulerRot::YXZ, yaw, pitch, roll);
-
-                let add_node_button = add_button(ui, node, "Add Node");
-                if add_node_button.clicked() {
-                    let mut new_node = TreeNode::default();
-                    new_node.name = "New Child".to_string();
-                    info!("{:?}", new_node.name);
-                    node.add_child(new_node);
-                    // let entity =
-                    // regenerate_scene_event.send(RegenerateSceneEvent("child_added".to_string()));
-                    *do_trigger_regeneration = true;
-                };
+    can_delete: bool,
+    geometry_changed: &mut bool,
+) -> bool {
+    ui.push_id(node.id, |ui| {
+        ui.horizontal(|ui| {
+            let arrow = if node.collapsed { "▶" } else { "▼" };
+            if ui.button(arrow).clicked() {
+                node.collapsed = !node.collapsed;
             }
-
-            // let separator =
-            ui.add(egui::Separator::default());
-
-            // separator.
+            ui.label("Name:");
+            ui.text_edit_singleline(&mut node.name);
         });
-    });
 
-    if !node.collapsed {
-        node.children.retain(|child| !child.marked_for_deletion);
-        for child in &mut node.children {
-            display_tree(ui, child, level + 1, do_trigger_regeneration);
+        if node.collapsed {
+            return true;
         }
-    }
+        if can_delete && ui.button("Delete").clicked() {
+            *geometry_changed = true;
+            return false;
+        }
+
+        let previous_primitive = node.primitive_type;
+        egui::ComboBox::from_id_source("primitive")
+            .selected_text(format!("{:?}", node.primitive_type))
+            .show_ui(ui, |ui| {
+                for primitive in PrimitiveType::iter() {
+                    ui.selectable_value(
+                        &mut node.primitive_type,
+                        primitive,
+                        format!("{primitive:?}"),
+                    );
+                }
+            });
+        *geometry_changed |= node.primitive_type != previous_primitive;
+
+        ui.horizontal(|ui| {
+            ui.label("Translation:");
+            let translation = &mut node.transform.translation;
+            for (value, prefix) in [
+                (&mut translation.x, "x: "),
+                (&mut translation.y, "y: "),
+                (&mut translation.z, "z: "),
+            ] {
+                *geometry_changed |= ui
+                    .add(egui::DragValue::new(value).speed(0.1).prefix(prefix))
+                    .changed();
+            }
+        });
+
+        let (mut yaw, mut pitch, mut roll) = node.transform.rotation.to_euler(EulerRot::YXZ);
+        let rotation_changed = ui
+            .horizontal(|ui| {
+                ui.label("Rotation:");
+                let mut changed = false;
+                for (value, prefix) in [
+                    (&mut yaw, "Yaw: "),
+                    (&mut pitch, "Pitch: "),
+                    (&mut roll, "Roll: "),
+                ] {
+                    changed |= ui
+                        .add(egui::DragValue::new(value).speed(0.1).prefix(prefix))
+                        .changed();
+                }
+                changed
+            })
+            .inner;
+        if rotation_changed {
+            node.transform.rotation = Quat::from_euler(EulerRot::YXZ, yaw, pitch, roll);
+            *geometry_changed = true;
+        }
+
+        let add_node = ui.button("Add Node").clicked();
+        ui.separator();
+        ui.indent("children", |ui| {
+            node.children
+                .retain_mut(|child| display_tree(ui, child, true, geometry_changed));
+        });
+        if add_node {
+            node.add_child(TreeNode {
+                name: "Sphere".into(),
+                primitive_type: PrimitiveType::Sphere,
+                ..default()
+            });
+            *geometry_changed = true;
+        }
+        true
+    })
+    .inner
 }
 
-fn add_button(ui: &mut Ui, node: &mut TreeNode, name: &str) -> egui::Response {
-    let button_id = ui.id().with(&node).with(name);
-    let mut button = ui.add(egui::widgets::Button::new(name));
-    button.id = button_id;
-    return button;
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::{Event, Modifiers, PointerButton, Pos2, Rect, Vec2};
+
+    #[test]
+    fn editor_controls_mark_geometry_changed() {
+        let context = egui::Context::default();
+        let mut tree = Tree::new("Root");
+        let mut frame = |events| {
+            let mut changed = false;
+            let output = context.run(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(640.0, 480.0))),
+                    events,
+                    ..default()
+                },
+                |context| {
+                    egui::SidePanel::left("left_panel").show(context, |ui| {
+                        egui::ScrollArea::vertical().show(ui, |ui| {
+                            display_tree(ui, &mut tree.root, false, &mut changed);
+                        });
+                    });
+                },
+            );
+            (changed, output)
+        };
+        let button = |pos, pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+
+        let (_, output) = frame(vec![]);
+        let add = text_position(&output, "Add Node", 0);
+        frame(vec![Event::PointerMoved(add), button(add, true)]);
+        assert!(frame(vec![button(add, false)]).0);
+
+        for label in ["x: ", "Roll: "] {
+            let (_, output) = frame(vec![]);
+            let start = text_position(&output, label, 1);
+            let end = start + Vec2::new(20.0, 0.0);
+            frame(vec![Event::PointerMoved(start), button(start, true)]);
+            assert!(frame(vec![Event::PointerMoved(end)]).0, "{label}");
+            frame(vec![button(end, false)]);
+        }
+
+        let (_, output) = frame(vec![]);
+        let delete = text_position(&output, "Delete", 0);
+        frame(vec![Event::PointerMoved(delete), button(delete, true)]);
+        assert!(frame(vec![button(delete, false)]).0);
+        assert!(tree.root.children.is_empty());
+    }
+
+    fn text_position(output: &egui::FullOutput, label: &str, occurrence: usize) -> Pos2 {
+        output
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text().starts_with(label) => {
+                    Some(text.pos + text.galley.rect.center().to_vec2())
+                }
+                _ => None,
+            })
+            .nth(occurrence)
+            .unwrap_or_else(|| panic!("missing widget label {label}"))
+    }
 }

@@ -3,7 +3,6 @@ use bevy::prelude::*;
 
 pub mod components;
 pub mod resources;
-use crate::scene::inputs::resources::OriginalCameraTransform;
 
 pub fn camera_orbit_controls(
     mut query: Query<
