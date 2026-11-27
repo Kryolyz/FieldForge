@@ -1,5 +1,7 @@
 use bevy::prelude::*;
 pub mod resources;
+#[cfg(windows)]
+mod step_export;
 use bevy::window::PrimaryWindow;
 use bevy_egui::egui;
 use bevy_egui::EguiContexts;
@@ -72,6 +74,9 @@ fn object_tree_editor(
     mut contexts: EguiContexts,
     mut occupied_screen_space: ResMut<OccupiedScreenSpace>,
     mut distance_field_tree: ResMut<Tree>,
+    #[cfg(windows)] mut step_export: Local<step_export::StepExportPanel>,
+    #[cfg(windows)] export_window: Query<&bevy::window::RawHandleWrapper, With<PrimaryWindow>>,
+    #[cfg(windows)] event_loop: NonSend<bevy::winit::EventLoopProxy<bevy::winit::WakeUp>>,
 ) {
     let Some(ctx) = contexts.try_ctx_mut() else {
         return;
@@ -79,9 +84,16 @@ fn object_tree_editor(
 
     let mut geometry_changed = false;
     let root = &mut distance_field_tree.root;
+    #[cfg(windows)]
+    let mut export_requested = false;
     occupied_screen_space.left = egui::SidePanel::left("left_panel")
         .resizable(true)
         .show(ctx, |ui| {
+            #[cfg(windows)]
+            {
+                export_requested = step_export.show(ui);
+                ui.separator();
+            }
             ui.label("Object Tree");
             egui::ScrollArea::vertical().show(ui, |ui| {
                 display_tree(ui, root, false, &mut geometry_changed);
@@ -90,6 +102,16 @@ fn object_tree_editor(
         .response
         .rect
         .width();
+
+    #[cfg(windows)]
+    if export_requested {
+        step_export.start(
+            &distance_field_tree,
+            export_window.get_single().ok(),
+            &event_loop,
+        );
+        ctx.request_repaint();
+    }
 
     if geometry_changed {
         regenerate_scene_event_writer.send(RegenerateSceneEvent);
@@ -242,6 +264,39 @@ mod tests {
         frame(vec![Event::PointerMoved(delete), button(delete, true)]);
         assert!(frame(vec![button(delete, false)]).0);
         assert!(tree.root.children.is_empty());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn export_button_requests_an_export() {
+        let context = egui::Context::default();
+        let mut panel = step_export::StepExportPanel::default();
+        let mut frame = |events| {
+            let mut requested = false;
+            let output = context.run(
+                egui::RawInput {
+                    events,
+                    ..default()
+                },
+                |context| {
+                    egui::CentralPanel::default().show(context, |ui| {
+                        requested = panel.show(ui);
+                    });
+                },
+            );
+            (requested, output)
+        };
+
+        let (_, output) = frame(vec![]);
+        let position = text_position(&output, "Export STEP", 0);
+        let button_event = |pressed| Event::PointerButton {
+            pos: position,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        assert!(!frame(vec![Event::PointerMoved(position), button_event(true)]).0);
+        assert!(frame(vec![button_event(false)]).0);
     }
 
     fn text_position(output: &egui::FullOutput, label: &str, occurrence: usize) -> Pos2 {

@@ -38,6 +38,7 @@ impl TreeNode {
     pub fn add_child(&mut self, child: Self) {
         self.children.push(child);
     }
+
 }
 
 impl Default for TreeNode {

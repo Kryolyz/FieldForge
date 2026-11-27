@@ -273,6 +273,10 @@ pub enum BooleanOperation {
 }
 
 const SMOOTHING_DISTANCE: f64 = 0.5;
+pub(crate) const SPHERE_RADIUS: f64 = 1.0;
+pub(crate) const CUBOID_DIMENSIONS: [f64; 3] = [1.0, 1.0, 1.0];
+pub(crate) const CYLINDER_RADIUS: f64 = 0.5;
+pub(crate) const CYLINDER_HEIGHT: f64 = 2.0;
 
 pub struct CompoundShape {
     primitive: Option<Box<dyn ImplicitFunction<f64>>>,
@@ -285,9 +289,13 @@ pub struct CompoundShape {
 impl CompoundShape {
     pub fn new(node: &TreeNode) -> Option<Self> {
         let primitive: Option<Box<dyn ImplicitFunction<f64>>> = match node.primitive_type {
-            PrimitiveType::Sphere => Some(Box::new(Sphere::new(1.0))),
-            PrimitiveType::Cuboid => Some(Box::new(Cuboid::new(na::Vector3::new(1.0, 1.0, 1.0)))),
-            PrimitiveType::Cylinder => Some(Box::new(Cylinder::new(0.5, 2.0))),
+            PrimitiveType::Sphere => Some(Box::new(Sphere::new(SPHERE_RADIUS))),
+            PrimitiveType::Cuboid => {
+                Some(Box::new(Cuboid::new(na::Vector3::from(CUBOID_DIMENSIONS))))
+            }
+            PrimitiveType::Cylinder => {
+                Some(Box::new(Cylinder::new(CYLINDER_RADIUS, CYLINDER_HEIGHT)))
+            }
             PrimitiveType::Wedge => Some(Box::new(Wedge::new(1.0, 1.0, 1.0))),
             PrimitiveType::Pyramid => Some(Box::new(Pyramid::new(1.0, 1.0))),
             PrimitiveType::None => None,
