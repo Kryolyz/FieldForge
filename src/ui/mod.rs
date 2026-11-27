@@ -17,6 +17,7 @@ pub struct OccupiedScreenSpace {
 
 use crate::scene::inputs::components::Main3DCameraMarker;
 use crate::scene::tesselate::resources::PrimitiveType;
+use crate::scene::tesselate::shapes::BooleanOperation;
 use crate::scene::tesselate::RegenerateSceneEvent;
 
 pub struct UiPlugin;
@@ -156,6 +157,33 @@ fn display_tree(
             });
         *geometry_changed |= node.primitive_type != previous_primitive;
 
+        let previous_operation = node.operation;
+        ui.horizontal(|ui| {
+            ui.label("Combine children");
+            egui::ComboBox::from_id_source("boolean_operation")
+                .selected_text(node.operation.label())
+                .show_ui(ui, |ui| {
+                    for (operation, label) in BooleanOperation::EDITOR_OPTIONS {
+                        ui.selectable_value(&mut node.operation, operation, label);
+                    }
+                })
+                .response
+                .on_hover_text("Starts with this node's shape, or the first child in a group. Combines the remaining children in tree order.");
+        });
+        *geometry_changed |= node.operation != previous_operation;
+        if node.operation.is_smooth() {
+            ui.horizontal(|ui| {
+                ui.label("Blend radius");
+                let mut radius = node.blend_radius;
+                if ui.add(egui::DragValue::new(&mut radius).range(0.0..=f64::MAX).speed(0.05)).changed()
+                    && radius.is_finite()
+                {
+                    node.blend_radius = radius;
+                    *geometry_changed = true;
+                }
+            });
+        }
+
         ui.horizontal(|ui| {
             ui.label("Translation:");
             let translation = &mut node.transform.translation;
@@ -250,6 +278,21 @@ mod tests {
         frame(vec![Event::PointerMoved(add), button(add, true)]);
         assert!(frame(vec![button(add, false)]).0);
 
+        let (_, output) = frame(vec![]);
+        let operation = text_position(&output, "Union", 0);
+        frame(vec![
+            Event::PointerMoved(operation),
+            button(operation, true),
+        ]);
+        frame(vec![button(operation, false)]);
+        let (_, output) = frame(vec![]);
+        let difference = text_position(&output, "Difference", 0);
+        frame(vec![
+            Event::PointerMoved(difference),
+            button(difference, true),
+        ]);
+        assert!(frame(vec![button(difference, false)]).0);
+
         for label in ["x: ", "Roll: "] {
             let (_, output) = frame(vec![]);
             let start = text_position(&output, label, 1);
@@ -263,6 +306,7 @@ mod tests {
         let delete = text_position(&output, "Delete", 0);
         frame(vec![Event::PointerMoved(delete), button(delete, true)]);
         assert!(frame(vec![button(delete, false)]).0);
+        assert_eq!(tree.root.operation, BooleanOperation::Difference);
         assert!(tree.root.children.is_empty());
     }
 

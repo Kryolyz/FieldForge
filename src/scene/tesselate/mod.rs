@@ -56,7 +56,9 @@ fn regenerate_scene(
         commands.entity(entity).despawn();
     }
 
-    if let Some(mesh) = mesh {
+    if let Some(mesh) =
+        mesh.filter(|mesh| mesh.indices().is_some_and(|indices| !indices.is_empty()))
+    {
         commands.spawn((
             PbrBundle {
                 mesh: meshes.add(mesh),

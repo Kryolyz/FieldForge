@@ -143,10 +143,11 @@ fn encode_node(node: &TreeNode) -> Result<Option<Value>, String> {
         return Ok(None);
     }
 
-    let operation = match node.operation {
+    let operation = match node.effective_operation() {
         BooleanOperation::None | BooleanOperation::Union => "union",
         BooleanOperation::Intersection => "intersection",
         BooleanOperation::Difference => "difference",
+        BooleanOperation::ExclusiveOr => "xor",
         _ if operands == 1 => "union",
         operation => {
             return Err(format!(

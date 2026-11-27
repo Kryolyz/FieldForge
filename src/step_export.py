@@ -41,9 +41,16 @@ def primitive_shape(primitive, scale):
 
 def combine(left, right, operation, node_name):
     if left is None:
-        return right if operation == "union" else None
+        return right if operation in ("union", "xor") else None
     if right is None:
         return None if operation == "intersection" else left
+    if operation == "xor":
+        return combine(
+            combine(left, right, "difference", node_name),
+            combine(right, left, "difference", node_name),
+            "union",
+            node_name,
+        )
     boolean = {
         "union": BRepAlgoAPI_Fuse,
         "intersection": BRepAlgoAPI_Common,

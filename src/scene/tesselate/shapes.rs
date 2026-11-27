@@ -270,9 +270,42 @@ pub enum BooleanOperation {
     SmoothIntersection,
     SmoothUnion,
     Union,
+    ExclusiveOr,
 }
 
-const SMOOTHING_DISTANCE: f64 = 0.5;
+impl BooleanOperation {
+    pub const EDITOR_OPTIONS: [(Self, &'static str); 8] = [
+        (Self::Union, "Union"),
+        (Self::Difference, "Difference"),
+        (Self::Intersection, "Intersection"),
+        (Self::ExclusiveOr, "Exclusive OR"),
+        (Self::SmoothUnion, "Smooth union"),
+        (Self::SmoothDifference, "Smooth difference"),
+        (Self::SmoothIntersection, "Smooth intersection"),
+        (Self::None, "Ignore children"),
+    ];
+
+    pub fn label(self) -> &'static str {
+        Self::EDITOR_OPTIONS
+            .iter()
+            .find_map(|&(operation, label)| (operation == self).then_some(label))
+            .expect("every Boolean operation has a label")
+    }
+
+    pub fn is_smooth(self) -> bool {
+        self != self.without_smoothing()
+    }
+
+    pub fn without_smoothing(self) -> Self {
+        match self {
+            Self::SmoothUnion => Self::Union,
+            Self::SmoothDifference => Self::Difference,
+            Self::SmoothIntersection => Self::Intersection,
+            operation => operation,
+        }
+    }
+}
+
 pub(crate) const SPHERE_RADIUS: f64 = 1.0;
 pub(crate) const CUBOID_DIMENSIONS: [f64; 3] = [1.0, 1.0, 1.0];
 pub(crate) const CYLINDER_RADIUS: f64 = 0.5;
@@ -282,6 +315,7 @@ pub struct CompoundShape {
     primitive: Option<Box<dyn ImplicitFunction<f64>>>,
     children: Vec<Self>,
     operation: BooleanOperation,
+    blend_radius: f64,
     local_to_parent: na::Isometry3<f64>,
     bbox: BoundingBox<f64>,
 }
@@ -300,7 +334,7 @@ impl CompoundShape {
             PrimitiveType::Pyramid => Some(Box::new(Pyramid::new(1.0, 1.0))),
             PrimitiveType::None => None,
         };
-        let operation = node.operation;
+        let operation = node.effective_operation();
         let children: Vec<_> = if operation == BooleanOperation::None {
             Vec::new()
         } else {
@@ -314,7 +348,7 @@ impl CompoundShape {
         for operand in bounds {
             bbox = bbox.union(operand);
             if operation == BooleanOperation::SmoothUnion {
-                bbox.dilate(SMOOTHING_DISTANCE);
+                bbox.dilate(node.blend_radius);
             }
         }
 
@@ -331,6 +365,7 @@ impl CompoundShape {
             primitive,
             children,
             operation,
+            blend_radius: node.blend_radius,
             local_to_parent,
             bbox,
         })
@@ -355,14 +390,17 @@ impl ImplicitFunction<f64> for CompoundShape {
                 BooleanOperation::Union => union(result, child_value),
                 BooleanOperation::Intersection => intersection(result, child_value),
                 BooleanOperation::Difference => difference(result, child_value),
+                BooleanOperation::ExclusiveOr => {
+                    difference(result, child_value).min(difference(child_value, result))
+                }
                 BooleanOperation::SmoothUnion => {
-                    smooth_union(result, child_value, SMOOTHING_DISTANCE)
+                    smooth_union(result, child_value, self.blend_radius)
                 }
                 BooleanOperation::SmoothIntersection => {
-                    smooth_intersection(result, child_value, SMOOTHING_DISTANCE)
+                    smooth_intersection(result, child_value, self.blend_radius)
                 }
                 BooleanOperation::SmoothDifference => {
-                    smooth_difference(result, child_value, SMOOTHING_DISTANCE)
+                    smooth_difference(result, child_value, self.blend_radius)
                 }
                 BooleanOperation::None => result,
             };
@@ -384,5 +422,45 @@ impl ImplicitFunction<f64> for CompoundShape {
         na::Vector3::new(nx, ny, nz)
             .try_normalize(1e-12)
             .unwrap_or_else(na::Vector3::z)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::prelude::Transform;
+
+    #[test]
+    fn compound_boolean_operations_combine_overlapping_spheres() {
+        let mut node = TreeNode::new(
+            "Base",
+            PrimitiveType::Sphere,
+            Transform::IDENTITY,
+            BooleanOperation::Union,
+        );
+        node.add_child(TreeNode {
+            primitive_type: PrimitiveType::Sphere,
+            transform: Transform::from_xyz(1.2, 0.0, 0.0),
+            ..Default::default()
+        });
+        for (operation, expected) in [
+            (BooleanOperation::Union, [true, true, true, false]),
+            (BooleanOperation::Difference, [true, false, false, false]),
+            (BooleanOperation::Intersection, [false, true, false, false]),
+            (BooleanOperation::ExclusiveOr, [true, false, true, false]),
+        ] {
+            node.operation = operation;
+            let shape = CompoundShape::new(&node).unwrap();
+            let inside =
+                [0.0, 0.6, 1.2, 3.0].map(|x| shape.value(&na::Point3::new(x, 0.0, 0.0)) < 0.0);
+            assert_eq!(inside, expected, "{operation:?}");
+        }
+
+        node.operation = BooleanOperation::SmoothUnion;
+        node.children[0].transform.translation.x = 2.1;
+        let midpoint = na::Point3::new(1.05, 0.0, 0.0);
+        assert!(CompoundShape::new(&node).unwrap().value(&midpoint) < 0.0);
+        node.blend_radius = 0.0;
+        assert!(CompoundShape::new(&node).unwrap().value(&midpoint) > 0.0);
     }
 }

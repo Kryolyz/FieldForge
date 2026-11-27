@@ -15,6 +15,7 @@ pub struct TreeNode {
     pub transform: Transform,
     pub id: u64,
     pub operation: BooleanOperation,
+    pub blend_radius: f64,
 }
 
 impl TreeNode {
@@ -32,6 +33,7 @@ impl TreeNode {
             transform,
             id: NEXT_NODE_ID.fetch_add(1, Ordering::Relaxed),
             operation,
+            blend_radius: 0.5,
         }
     }
 
@@ -39,6 +41,13 @@ impl TreeNode {
         self.children.push(child);
     }
 
+    pub fn effective_operation(&self) -> BooleanOperation {
+        if self.blend_radius.is_finite() && self.blend_radius > 0.0 {
+            self.operation
+        } else {
+            self.operation.without_smoothing()
+        }
+    }
 }
 
 impl Default for TreeNode {
