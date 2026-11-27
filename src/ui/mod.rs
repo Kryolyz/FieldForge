@@ -1,12 +1,17 @@
+use crate::editor::{self, Anchor, Document, Editor, Relation, RelationKind};
+use crate::scene::inputs::components::{Main3DCameraMarker, OrbitCamera};
+use crate::scene::tesselate::{
+    resources::PrimitiveType, shapes::BooleanOperation, RegenerateSceneEvent,
+};
 use bevy::prelude::*;
+use bevy::render::camera::Viewport;
+use bevy::window::PrimaryWindow;
+use bevy_egui::{egui, EguiContexts};
+use resources::{Tree, TreeNode};
 pub mod resources;
 #[cfg(windows)]
 mod step_export;
-use bevy::window::PrimaryWindow;
-use bevy_egui::egui;
-use bevy_egui::EguiContexts;
-use resources::{Tree, TreeNode};
-
+pub mod viewport;
 #[derive(Default, Resource)]
 pub struct OccupiedScreenSpace {
     pub left: f32,
@@ -14,346 +19,525 @@ pub struct OccupiedScreenSpace {
     pub right: f32,
     pub bottom: f32,
 }
-
-use crate::scene::inputs::components::Main3DCameraMarker;
-use crate::scene::tesselate::resources::PrimitiveType;
-use crate::scene::tesselate::shapes::BooleanOperation;
-use crate::scene::tesselate::RegenerateSceneEvent;
-
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct EditorUiSet;
 pub struct UiPlugin;
-
 impl Plugin for UiPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Update, update_camera_transform_system)
-            .insert_resource(Tree::new("Root"))
-            .add_systems(Update, object_tree_editor);
+        app.insert_resource(Tree::new("Model"))
+            .init_resource::<Editor>()
+            .init_resource::<viewport::ViewportState>()
+            .add_systems(Update, editor_ui.in_set(EditorUiSet));
     }
 }
-
-fn update_camera_transform_system(
-    mut camera_query: Query<&mut Camera, With<Main3DCameraMarker>>,
-    occupied_screen_space: Res<OccupiedScreenSpace>,
-    windows: Query<&Window, With<PrimaryWindow>>,
-) {
-    // Check if the camera query finds a camera
-    let mut camera = match camera_query.get_single_mut() {
-        Ok(camera) => camera,
-        Err(_) => {
-            eprintln!("No camera found with Main3DCameraMarker");
-            return;
+fn shape_menu(ui: &mut egui::Ui, label: &str, tree: &mut Tree, e: &mut Editor, parent: u64) {
+    ui.menu_button(label, |ui| {
+        for kind in PrimitiveType::iter() {
+            let name = if kind == PrimitiveType::None {
+                "Group".into()
+            } else {
+                format!("{kind:?}")
+            };
+            if ui.button(&name).clicked() {
+                let n = TreeNode {
+                    name,
+                    primitive_type: kind,
+                    ..default()
+                };
+                e.selected = Some(n.id);
+                tree.root.find_mut(parent).unwrap().add_child(n);
+                e.status = "Shape added. Drag a handle, or press G / R".into();
+                ui.close_menu();
+            }
         }
-    };
-
-    // Check if the window query finds a primary window
-    let window = match windows.get_single() {
-        Ok(window) => window,
-        Err(_) => {
-            eprintln!("No primary window found");
-            return;
+    });
+}
+fn tree_row(ui: &mut egui::Ui, n: &mut TreeNode, selected: &mut Option<u64>) {
+    ui.push_id(n.id, |ui| {
+        ui.horizontal(|ui| {
+            if !n.children.is_empty() {
+                if ui
+                    .small_button(if n.collapsed { ">" } else { "v" })
+                    .clicked()
+                {
+                    n.collapsed = !n.collapsed;
+                }
+            } else {
+                ui.add_space(20.);
+            }
+            if ui
+                .selectable_label(*selected == Some(n.id), &n.name)
+                .clicked()
+            {
+                *selected = Some(n.id);
+            }
+        });
+        if !n.collapsed {
+            ui.indent("children", |ui| {
+                for c in &mut n.children {
+                    tree_row(ui, c, selected);
+                }
+            });
         }
+    });
+}
+fn number(ui: &mut egui::Ui, label: &str, value: &mut f32, positive: bool, scale: f32) -> bool {
+    ui.horizontal(|ui| {
+        ui.label(label);
+        let mut display = *value * scale;
+        let mut input = egui::DragValue::new(&mut display).speed(0.1).suffix(" mm");
+        if positive {
+            input = input.range(0.001 * scale..=1000000. * scale);
+        }
+        if ui.add(input).changed() && display.is_finite() {
+            *value = display / scale;
+            true
+        } else {
+            false
+        }
+    })
+    .inner
+}
+fn anchor_combo(ui: &mut egui::Ui, label: &str, value: &mut Anchor) {
+    egui::ComboBox::from_id_source(label)
+        .selected_text(format!("{label}: {}", value.label()))
+        .show_ui(ui, |ui| {
+            for a in Anchor::ALL {
+                ui.selectable_value(value, a, a.label());
+            }
+        });
+}
+fn inspector(ui: &mut egui::Ui, tree: &mut Tree, e: &mut Editor) {
+    let Some(id) = e.selected.filter(|id| tree.root.find(*id).is_some()) else {
+        ui.label("Select an object in the view or tree.");
+        return;
     };
-
-    let left_taken = occupied_screen_space.left; // / window.width();
-    let right_taken = occupied_screen_space.right; // / window.width();
-    let top_taken = occupied_screen_space.top; // / window.height();
-    let bottom_taken = occupied_screen_space.bottom; // / window.height();
-
-    // let window = windows.single();
-    let position_x = left_taken;
-    let position_y = top_taken;
-
-    if let Some(viewport) = &mut camera.viewport {
-        viewport.physical_position.x = position_x as u32;
-        viewport.physical_position.y = position_y as u32;
-        viewport.physical_size.x = (window.width() - left_taken - right_taken) as u32;
-        viewport.physical_size.y = (window.height() - top_taken - bottom_taken) as u32;
+    let units = e.millimetres_per_unit;
+    ui.heading("Object");
+    let n = tree.root.find_mut(id).unwrap();
+    ui.text_edit_singleline(&mut n.name);
+    egui::ComboBox::from_id_source("kind")
+        .selected_text(format!("{:?}", n.primitive_type))
+        .show_ui(ui, |ui| {
+            for kind in PrimitiveType::iter() {
+                ui.selectable_value(&mut n.primitive_type, kind, format!("{kind:?}"));
+            }
+        });
+    ui.separator();
+    ui.label("Dimensions");
+    match n.primitive_type {
+        PrimitiveType::Sphere => {
+            number(ui, "Radius", &mut n.dimensions.sphere_radius, true, units);
+        }
+        PrimitiveType::Cylinder => {
+            number(ui, "Radius", &mut n.dimensions.cylinder_radius, true, units);
+            number(
+                ui,
+                "Height (Y)",
+                &mut n.dimensions.cylinder_height,
+                true,
+                units,
+            );
+        }
+        PrimitiveType::Cuboid | PrimitiveType::Wedge => {
+            for i in 0..3 {
+                number(
+                    ui,
+                    ["Width (X)", "Height (Y)", "Depth (Z)"][i],
+                    &mut n.dimensions.size[i],
+                    true,
+                    units,
+                );
+            }
+        }
+        PrimitiveType::Pyramid => {
+            number(ui, "Base width", &mut n.dimensions.size[0], true, units);
+            n.dimensions.size[2] = n.dimensions.size[0];
+            number(ui, "Height (Y)", &mut n.dimensions.size[1], true, units);
+        }
+        PrimitiveType::None => {
+            ui.label("Group of operands");
+        }
+    }
+    ui.separator();
+    ui.label("Combine children");
+    egui::ComboBox::from_id_source("operation").selected_text(n.operation.label()).show_ui(ui,|ui| {for (op,label) in BooleanOperation::EDITOR_OPTIONS {ui.selectable_value(&mut n.operation,op,label);}}).response.on_hover_text("Starts with this shape (or first child of a group), then combines children in tree order.");
+    if n.operation.is_smooth() {
+        let mut v = n.blend_radius as f32;
+        if number(ui, "Blend radius", &mut v, true, units) {
+            n.blend_radius = v as f64;
+        }
+    }
+    shape_menu(ui, "Add child / cutter", tree, e, id);
+    ui.separator();
+    ui.label("Position - world axes");
+    let world = tree.root.world_transform(id).unwrap();
+    let mut p = world.translation;
+    for i in 0..3 {
+        let driven = e.relations.iter().any(|r| {
+            r.object == id && matches!(r.kind,RelationKind::Position {axis,..} if axis==i)
+        });
+        number(
+            ui,
+            if driven {
+                ["X (driven)", "Y (driven)", "Z (driven)"][i]
+            } else {
+                ["X", "Y", "Z"][i]
+            },
+            &mut p[i],
+            false,
+            units,
+        );
+    }
+    if p != world.translation {
+        editor::translate(tree, &mut e.relations, id, p - world.translation);
+    }
+    ui.label("Rotation - degrees");
+    let locked = e
+        .relations
+        .iter()
+        .any(|r| r.object == id && matches!(r.kind, RelationKind::Orientation));
+    let (x, y, z) = world.rotation.to_euler(EulerRot::XYZ);
+    let mut angles = [x.to_degrees(), y.to_degrees(), z.to_degrees()];
+    let mut changed = false;
+    ui.add_enabled_ui(!locked, |ui| {
+        for i in 0..3 {
+            ui.horizontal(|ui| {
+                ui.label(["X", "Y", "Z"][i]);
+                changed |= ui
+                    .add(
+                        egui::DragValue::new(&mut angles[i])
+                            .speed(1.)
+                            .suffix(" deg"),
+                    )
+                    .changed();
+            });
+        }
+    });
+    if changed && angles.iter().all(|a| a.is_finite()) {
+        editor::set_world_pose(
+            tree,
+            id,
+            p,
+            Quat::from_euler(
+                EulerRot::XYZ,
+                angles[0].to_radians(),
+                angles[1].to_radians(),
+                angles[2].to_radians(),
+            ),
+        );
+    }
+    if locked {
+        ui.label("Orientation follows a reference.");
+    }
+    ui.separator();
+    ui.heading("Relationships");
+    let mut remove = None;
+    for (index, r) in e
+        .relations
+        .iter_mut()
+        .enumerate()
+        .filter(|(_, r)| r.object == id)
+    {
+        ui.push_id(index, |ui| {
+            let reference = r
+                .reference
+                .and_then(|id| tree.root.find(id))
+                .map(|n| n.name.as_str())
+                .unwrap_or("World");
+            ui.horizontal(|ui| {
+                ui.label(reference);
+                if ui.small_button("Remove").clicked() {
+                    remove = Some(index);
+                }
+            });
+            match &mut r.kind {
+                RelationKind::Position {
+                    axis,
+                    own,
+                    target,
+                    offset,
+                } => {
+                    ui.small(format!(
+                        "{}: {} to {}",
+                        ["X", "Y", "Z"][*axis],
+                        own.label(),
+                        target.label()
+                    ));
+                    number(ui, "Offset", offset, false, units);
+                }
+                RelationKind::Orientation => {
+                    ui.small("Match orientation");
+                }
+            }
+        });
+    }
+    if let Some(index) = remove {
+        e.relations.remove(index);
+    }
+    ui.collapsing("Add / replace relationship",|ui| {
+  let name=e.relation_reference.and_then(|id|tree.root.find(id)).map(|n|n.name.clone()).unwrap_or("World origin / planes".into());
+  egui::ComboBox::from_id_source("reference").selected_text(name).show_ui(ui,|ui| {
+   ui.selectable_value(&mut e.relation_reference,None,"World origin / planes");
+   for other in tree.root.ids().into_iter().filter(|other|*other!=id) {ui.selectable_value(&mut e.relation_reference,Some(other),&tree.root.find(other).unwrap().name);}
+  });
+  if ui.selectable_label(e.reference_pick,"Pick reference in 3D view").clicked() {e.reference_pick=!e.reference_pick;}
+  ui.horizontal(|ui| {for i in 0..3 {ui.selectable_value(&mut e.relation_axis,i,["X","Y","Z"][i]);}});
+  anchor_combo(ui,"Object",&mut e.relation_own);anchor_combo(ui,"Reference",&mut e.relation_target);ui.small("Min/max use world-aligned bounds.");number(ui,"Gap / offset",&mut e.relation_offset,false,units);
+  ui.horizontal(|ui| {
+   if ui.button("Preview").clicked() {
+    let mut preview=tree.clone();let mut rs=e.relations.clone();rs.retain(|r|!(r.object==id && matches!(r.kind,RelationKind::Position {axis,..} if axis==e.relation_axis)));
+    rs.push(Relation {object:id,reference:e.relation_reference,kind:RelationKind::Position {axis:e.relation_axis,own:e.relation_own,target:e.relation_target,offset:e.relation_offset}});
+    e.status=match editor::resolve(&mut preview,&rs) {Ok(())=>{let p=preview.root.world_transform(id).unwrap().translation*units;format!("Preview: X {:.3}, Y {:.3}, Z {:.3} mm",p.x,p.y,p.z)},Err(err)=>err};
+   }
+   if ui.button("Apply position").clicked() {
+    let relation=Relation {object:id,reference:e.relation_reference,kind:RelationKind::Position {axis:e.relation_axis,own:e.relation_own,target:e.relation_target,offset:e.relation_offset}};
+    e.status=match e.add_relation(tree,relation) {Ok(())=>"Position relationship applied".into(),Err(err)=>err};
+   }
+  });
+  if ui.button("Match orientation").clicked() {let r=Relation {object:id,reference:e.relation_reference,kind:RelationKind::Orientation};e.status=match e.add_relation(tree,r) {Ok(())=>"Orientation relationship applied".into(),Err(err)=>err};}
+ });
+    ui.separator();
+    ui.horizontal(|ui| {
+        if ui
+            .add_enabled(id != tree.root.id, egui::Button::new("Duplicate"))
+            .clicked()
+        {
+            e.duplicate(tree);
+        }
+        if ui
+            .add_enabled(id != tree.root.id, egui::Button::new("Delete"))
+            .clicked()
+        {
+            e.delete_selected(tree);
+        }
+    });
+}
+fn save(tree: &Tree, e: &mut Editor) {
+    let result = (|| -> Result<(), String> {
+        let doc = Document::capture(tree, e);
+        Document::parse(&doc.fingerprint())?;
+        let path = std::path::PathBuf::from(&e.path);
+        let temp = path.with_extension("fforge.tmp");
+        std::fs::write(
+            &temp,
+            serde_json::to_string_pretty(&doc).map_err(|err| err.to_string())?,
+        )
+        .map_err(|err| err.to_string())?;
+        std::fs::rename(&temp, &path).map_err(|err| err.to_string())?;
+        Ok(())
+    })();
+    e.status = match result {
+        Ok(()) => format!("Saved {}", e.path),
+        Err(err) => format!("Save failed: {err}"),
+    };
+}
+fn open(tree: &mut Tree, e: &mut Editor) {
+    let result = (|| -> Result<Document, String> {
+        if std::fs::metadata(&e.path)
+            .map_err(|err| err.to_string())?
+            .len()
+            > 10_000_000
+        {
+            return Err("Project exceeds 10 MB".into());
+        }
+        Document::parse(&std::fs::read_to_string(&e.path).map_err(|err| err.to_string())?)
+    })();
+    match result {
+        Ok(doc) => {
+            doc.restore(tree, e);
+            e.selected = None;
+            e.status = format!("Opened {}", e.path);
+        }
+        Err(err) => e.status = format!("Open failed: {err}"),
     }
 }
-
-fn object_tree_editor(
-    mut regenerate_scene_event_writer: EventWriter<RegenerateSceneEvent>,
+fn set_view(direction: Vec3, camera: &mut Transform, orbit: &OrbitCamera) {
+    let up = if direction.normalize().dot(Vec3::Y).abs() > 0.99 {
+        Vec3::NEG_Z
+    } else {
+        Vec3::Y
+    };
+    *camera = Transform::from_translation(orbit.target + direction.normalize() * orbit.distance)
+        .looking_at(orbit.target, up);
+}
+#[allow(clippy::too_many_arguments)]
+fn editor_ui(
     mut contexts: EguiContexts,
-    mut occupied_screen_space: ResMut<OccupiedScreenSpace>,
-    mut distance_field_tree: ResMut<Tree>,
-    #[cfg(windows)] mut step_export: Local<step_export::StepExportPanel>,
+    mut occupied: ResMut<OccupiedScreenSpace>,
+    mut tree: ResMut<Tree>,
+    mut e: ResMut<Editor>,
+    mut state: ResMut<viewport::ViewportState>,
+    mut camera_query: Query<
+        (
+            &mut Camera,
+            &mut Transform,
+            &mut OrbitCamera,
+            &mut Projection,
+        ),
+        With<Main3DCameraMarker>,
+    >,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    mut regenerate: EventWriter<RegenerateSceneEvent>,
+    #[cfg(windows)] mut export: Local<step_export::StepExportPanel>,
     #[cfg(windows)] export_window: Query<&bevy::window::RawHandleWrapper, With<PrimaryWindow>>,
     #[cfg(windows)] event_loop: NonSend<bevy::winit::EventLoopProxy<bevy::winit::WakeUp>>,
 ) {
     let Some(ctx) = contexts.try_ctx_mut() else {
         return;
     };
-
-    let mut geometry_changed = false;
-    let root = &mut distance_field_tree.root;
-    #[cfg(windows)]
+    let Ok(window) = windows.get_single() else {
+        return;
+    };
+    let Ok((mut camera, mut camera_transform, mut orbit, mut projection)) =
+        camera_query.get_single_mut()
+    else {
+        return;
+    };
+    let before = Document::capture(&tree, &e);
+    let fingerprint = before.fingerprint();
+    let mut history_action = false;
+    let active = state.active();
     let mut export_requested = false;
-    occupied_screen_space.left = egui::SidePanel::left("left_panel")
-        .resizable(true)
-        .show(ctx, |ui| {
-            #[cfg(windows)]
-            {
-                export_requested = step_export.show(ui);
+    egui::TopBottomPanel::top("toolbar").show(ctx, |ui| {
+        ui.add_enabled_ui(!active, |ui| {
+            ui.horizontal(|ui| {
+                ui.strong("FieldForge");
+                let root = tree.root.id;
+                shape_menu(ui, "+ Add shape", &mut tree, &mut e, root);
+                if ui
+                    .add_enabled(!e.undo.is_empty(), egui::Button::new("Undo"))
+                    .clicked()
+                {
+                    e.undo(&mut tree);
+                    history_action = true;
+                }
+                if ui
+                    .add_enabled(!e.redo.is_empty(), egui::Button::new("Redo"))
+                    .clicked()
+                {
+                    e.redo(&mut tree);
+                    history_action = true;
+                }
                 ui.separator();
-            }
-            ui.label("Object Tree");
-            egui::ScrollArea::vertical().show(ui, |ui| {
-                display_tree(ui, root, false, &mut geometry_changed);
+                ui.selectable_value(&mut state.tool, viewport::Tool::Move, "Move - G");
+                ui.selectable_value(&mut state.tool, viewport::Tool::Rotate, "Rotate - R");
+                ui.selectable_value(&mut state.tool, viewport::Tool::Size, "Dimensions");
+                ui.separator();
+                ui.toggle_value(&mut e.grid.enabled, "Snap");
+                ui.checkbox(&mut e.grid.automatic, "Auto grid");
+                if !e.grid.automatic {
+                    let units = e.millimetres_per_unit;
+                    number(ui, "Step", &mut e.grid.step, true, units);
+                }
             });
-        })
-        .response
-        .rect
-        .width();
-
+        });
+    });
+    egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
+        ui.label(&e.status);
+    });
+    egui::SidePanel::left("objects").default_width(205.).width_range(160.0..=340.).show(ctx,|ui| {ui.add_enabled_ui(!active,|ui| {
+  ui.heading("Objects");let mut selected=e.selected;
+  egui::ScrollArea::vertical().id_source("tree_scroll").max_height((ui.available_height()-250.).max(100.)).show(ui,|ui| {tree_row(ui,&mut tree.root,&mut selected);});e.selected=selected;
+  ui.separator();ui.checkbox(&mut e.show_operands,"Show operand outlines");
+  ui.collapsing("Project",|ui| {ui.label("Project file path");ui.text_edit_singleline(&mut e.path);ui.horizontal(|ui| {if ui.button("Save").clicked() {save(&tree,&mut e);}if ui.button("Open").clicked() {open(&mut tree,&mut e);}});ui.label("Millimetres per scene unit");ui.add(egui::DragValue::new(&mut e.millimetres_per_unit).range(0.0001..=10000.).speed(0.1));});
+  #[cfg(windows)] {ui.separator();export.set_scale(e.millimetres_per_unit as f64);export_requested=export.show(ui);}
+  ui.collapsing("Controls",|ui| {ui.label("Left click: select\nG / R: move / rotate\nX / Y / Z: choose axis\nType: exact mm / degrees\nEnter: confirm / Esc: cancel\nCtrl: invert snapping\nShift+D: duplicate\nDelete: remove / F: frame\nCtrl+S / O: save / open\nRight drag: orbit\nMiddle drag: pan / Wheel: zoom");});
+ });});
+    egui::SidePanel::right("inspector")
+        .default_width(285.)
+        .width_range(240.0..=400.)
+        .show(ctx, |ui| {
+            ui.add_enabled_ui(!active, |ui| {
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    inspector(ui, &mut tree, &mut e);
+                });
+            });
+        });
+    let rect = ctx.available_rect();
+    occupied.left = rect.left();
+    occupied.top = rect.top();
+    occupied.right = window.width() - rect.right();
+    occupied.bottom = window.height() - rect.bottom();
+    camera.viewport = Some(Viewport {
+        physical_position: UVec2::new(
+            (rect.left() * window.scale_factor()) as u32,
+            (rect.top() * window.scale_factor()) as u32,
+        ),
+        physical_size: UVec2::new(
+            (rect.width() * window.scale_factor()).max(1.) as u32,
+            (rect.height() * window.scale_factor()).max(1.) as u32,
+        ),
+        ..default()
+    });
+    if !active && !ctx.wants_keyboard_input() {
+        let keys = ctx.input(|i| i.clone());
+        if keys.modifiers.ctrl && keys.key_pressed(egui::Key::Z) {
+            if keys.modifiers.shift {
+                e.redo(&mut tree);
+            } else {
+                e.undo(&mut tree);
+            }
+            history_action = true;
+        }
+        if keys.modifiers.ctrl && keys.key_pressed(egui::Key::S) {
+            save(&tree, &mut e);
+        }
+        if keys.modifiers.ctrl && keys.key_pressed(egui::Key::O) {
+            open(&mut tree, &mut e);
+        }
+        if keys.modifiers.shift && keys.key_pressed(egui::Key::D) {
+            e.duplicate(&mut tree);
+        }
+        if keys.key_pressed(egui::Key::Delete) {
+            e.delete_selected(&mut tree);
+        }
+        if keys.key_pressed(egui::Key::F) {
+            if let Some(id) = e.selected {
+                let (min, max) = editor::bounds(&tree.root, id);
+                orbit.target = (min + max) / 2.;
+                orbit.distance = ((max - min).length() * 1.8).max(2.);
+                let dir = camera_transform.translation - orbit.target;
+                set_view(dir, &mut camera_transform, &orbit);
+                if let Projection::Orthographic(p) = projection.as_mut() {
+                    p.scale = orbit.distance;
+                }
+            }
+        }
+    }
+    if let Err(err) = editor::resolve(&mut tree, &e.relations) {
+        e.status = err;
+    }
+    if !active
+        && !history_action
+        && fingerprint != Document::capture(&tree, &e).fingerprint()
+        && e.pending_edit.is_none()
+    {
+        e.pending_edit = Some(before);
+    }
+    if history_action {
+        e.pending_edit = None;
+    }
+    if !active && !ctx.input(|i| i.pointer.any_down()) && !ctx.wants_keyboard_input() {
+        if let Some(before) = e.pending_edit.take() {
+            if before.fingerprint() != Document::capture(&tree, &e).fingerprint() {
+                e.commit(before);
+            }
+        }
+    }
+    egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx,|ui| {
+  let origin=ui.max_rect().min;
+  egui::Area::new(egui::Id::new("views")).fixed_pos(origin+egui::vec2(12.,12.)).show(ctx,|ui| {ui.add_enabled_ui(!state.active(),|ui| {ui.horizontal(|ui| {
+   for (label,dir) in [("Front",Vec3::Z),("Top",Vec3::Y),("Side",Vec3::X),("Iso",Vec3::new(1.,0.8,1.))] {if ui.button(label).clicked() {if label=="Iso" {*projection=Projection::Perspective(default());}else{*projection=Projection::Orthographic(OrthographicProjection {scale:orbit.distance,scaling_mode:bevy::render::camera::ScalingMode::FixedVertical(1.),..OrthographicProjection::default()});}set_view(dir,&mut camera_transform,&orbit);}}
+  });});});
+  viewport::show(ui,&camera,&camera_transform,&mut tree,&mut e,&mut state);
+ });
+    if fingerprint != Document::capture(&tree, &e).fingerprint() {
+        regenerate.send(RegenerateSceneEvent);
+    }
     #[cfg(windows)]
     if export_requested {
-        step_export.start(
-            &distance_field_tree,
-            export_window.get_single().ok(),
-            &event_loop,
-        );
+        export.start(&tree, export_window.get_single().ok(), &event_loop);
         ctx.request_repaint();
-    }
-
-    if geometry_changed {
-        regenerate_scene_event_writer.send(RegenerateSceneEvent);
-    }
-}
-
-fn display_tree(
-    ui: &mut egui::Ui,
-    node: &mut TreeNode,
-    can_delete: bool,
-    geometry_changed: &mut bool,
-) -> bool {
-    ui.push_id(node.id, |ui| {
-        ui.horizontal(|ui| {
-            let arrow = if node.collapsed { "▶" } else { "▼" };
-            if ui.button(arrow).clicked() {
-                node.collapsed = !node.collapsed;
-            }
-            ui.label("Name:");
-            ui.text_edit_singleline(&mut node.name);
-        });
-
-        if node.collapsed {
-            return true;
-        }
-        if can_delete && ui.button("Delete").clicked() {
-            *geometry_changed = true;
-            return false;
-        }
-
-        let previous_primitive = node.primitive_type;
-        egui::ComboBox::from_id_source("primitive")
-            .selected_text(format!("{:?}", node.primitive_type))
-            .show_ui(ui, |ui| {
-                for primitive in PrimitiveType::iter() {
-                    ui.selectable_value(
-                        &mut node.primitive_type,
-                        primitive,
-                        format!("{primitive:?}"),
-                    );
-                }
-            });
-        *geometry_changed |= node.primitive_type != previous_primitive;
-
-        let previous_operation = node.operation;
-        ui.horizontal(|ui| {
-            ui.label("Combine children");
-            egui::ComboBox::from_id_source("boolean_operation")
-                .selected_text(node.operation.label())
-                .show_ui(ui, |ui| {
-                    for (operation, label) in BooleanOperation::EDITOR_OPTIONS {
-                        ui.selectable_value(&mut node.operation, operation, label);
-                    }
-                })
-                .response
-                .on_hover_text("Starts with this node's shape, or the first child in a group. Combines the remaining children in tree order.");
-        });
-        *geometry_changed |= node.operation != previous_operation;
-        if node.operation.is_smooth() {
-            ui.horizontal(|ui| {
-                ui.label("Blend radius");
-                let mut radius = node.blend_radius;
-                if ui.add(egui::DragValue::new(&mut radius).range(0.0..=f64::MAX).speed(0.05)).changed()
-                    && radius.is_finite()
-                {
-                    node.blend_radius = radius;
-                    *geometry_changed = true;
-                }
-            });
-        }
-
-        ui.horizontal(|ui| {
-            ui.label("Translation:");
-            let translation = &mut node.transform.translation;
-            for (value, prefix) in [
-                (&mut translation.x, "x: "),
-                (&mut translation.y, "y: "),
-                (&mut translation.z, "z: "),
-            ] {
-                *geometry_changed |= ui
-                    .add(egui::DragValue::new(value).speed(0.1).prefix(prefix))
-                    .changed();
-            }
-        });
-
-        let (mut yaw, mut pitch, mut roll) = node.transform.rotation.to_euler(EulerRot::YXZ);
-        let rotation_changed = ui
-            .horizontal(|ui| {
-                ui.label("Rotation:");
-                let mut changed = false;
-                for (value, prefix) in [
-                    (&mut yaw, "Yaw: "),
-                    (&mut pitch, "Pitch: "),
-                    (&mut roll, "Roll: "),
-                ] {
-                    changed |= ui
-                        .add(egui::DragValue::new(value).speed(0.1).prefix(prefix))
-                        .changed();
-                }
-                changed
-            })
-            .inner;
-        if rotation_changed {
-            node.transform.rotation = Quat::from_euler(EulerRot::YXZ, yaw, pitch, roll);
-            *geometry_changed = true;
-        }
-
-        let add_node = ui.button("Add Node").clicked();
-        ui.separator();
-        ui.indent("children", |ui| {
-            node.children
-                .retain_mut(|child| display_tree(ui, child, true, geometry_changed));
-        });
-        if add_node {
-            node.add_child(TreeNode {
-                name: "Sphere".into(),
-                primitive_type: PrimitiveType::Sphere,
-                ..default()
-            });
-            *geometry_changed = true;
-        }
-        true
-    })
-    .inner
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use egui::{Event, Modifiers, PointerButton, Pos2, Rect, Vec2};
-
-    #[test]
-    fn editor_controls_mark_geometry_changed() {
-        let context = egui::Context::default();
-        let mut tree = Tree::new("Root");
-        let mut frame = |events| {
-            let mut changed = false;
-            let output = context.run(
-                egui::RawInput {
-                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(640.0, 480.0))),
-                    events,
-                    ..default()
-                },
-                |context| {
-                    egui::SidePanel::left("left_panel").show(context, |ui| {
-                        egui::ScrollArea::vertical().show(ui, |ui| {
-                            display_tree(ui, &mut tree.root, false, &mut changed);
-                        });
-                    });
-                },
-            );
-            (changed, output)
-        };
-        let button = |pos, pressed| Event::PointerButton {
-            pos,
-            button: PointerButton::Primary,
-            pressed,
-            modifiers: Modifiers::NONE,
-        };
-
-        let (_, output) = frame(vec![]);
-        let add = text_position(&output, "Add Node", 0);
-        frame(vec![Event::PointerMoved(add), button(add, true)]);
-        assert!(frame(vec![button(add, false)]).0);
-
-        let (_, output) = frame(vec![]);
-        let operation = text_position(&output, "Union", 0);
-        frame(vec![
-            Event::PointerMoved(operation),
-            button(operation, true),
-        ]);
-        frame(vec![button(operation, false)]);
-        let (_, output) = frame(vec![]);
-        let difference = text_position(&output, "Difference", 0);
-        frame(vec![
-            Event::PointerMoved(difference),
-            button(difference, true),
-        ]);
-        assert!(frame(vec![button(difference, false)]).0);
-
-        for label in ["x: ", "Roll: "] {
-            let (_, output) = frame(vec![]);
-            let start = text_position(&output, label, 1);
-            let end = start + Vec2::new(20.0, 0.0);
-            frame(vec![Event::PointerMoved(start), button(start, true)]);
-            assert!(frame(vec![Event::PointerMoved(end)]).0, "{label}");
-            frame(vec![button(end, false)]);
-        }
-
-        let (_, output) = frame(vec![]);
-        let delete = text_position(&output, "Delete", 0);
-        frame(vec![Event::PointerMoved(delete), button(delete, true)]);
-        assert!(frame(vec![button(delete, false)]).0);
-        assert_eq!(tree.root.operation, BooleanOperation::Difference);
-        assert!(tree.root.children.is_empty());
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn export_button_requests_an_export() {
-        let context = egui::Context::default();
-        let mut panel = step_export::StepExportPanel::default();
-        let mut frame = |events| {
-            let mut requested = false;
-            let output = context.run(
-                egui::RawInput {
-                    events,
-                    ..default()
-                },
-                |context| {
-                    egui::CentralPanel::default().show(context, |ui| {
-                        requested = panel.show(ui);
-                    });
-                },
-            );
-            (requested, output)
-        };
-
-        let (_, output) = frame(vec![]);
-        let position = text_position(&output, "Export STEP", 0);
-        let button_event = |pressed| Event::PointerButton {
-            pos: position,
-            button: PointerButton::Primary,
-            pressed,
-            modifiers: Modifiers::NONE,
-        };
-        assert!(!frame(vec![Event::PointerMoved(position), button_event(true)]).0);
-        assert!(frame(vec![button_event(false)]).0);
-    }
-
-    fn text_position(output: &egui::FullOutput, label: &str, occurrence: usize) -> Pos2 {
-        output
-            .shapes
-            .iter()
-            .filter_map(|shape| match &shape.shape {
-                egui::Shape::Text(text) if text.galley.text().starts_with(label) => {
-                    Some(text.pos + text.galley.rect.center().to_vec2())
-                }
-                _ => None,
-            })
-            .nth(occurrence)
-            .unwrap_or_else(|| panic!("missing widget label {label}"))
     }
 }

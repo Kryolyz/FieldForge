@@ -148,8 +148,8 @@ impl Wedge {
     pub fn new(width: f64, height: f64, depth: f64) -> Wedge {
         Wedge {
             bbox: BoundingBox::new(
-                &na::geometry::Point3::new(-width / 1.0, -depth, -height / 1.0),
-                &na::geometry::Point3::new(width / 1.0, depth, height / 1.0),
+                &na::geometry::Point3::new(-width / 2.0, -height / 2.0, -depth / 2.0),
+                &na::geometry::Point3::new(width / 2.0, height / 2.0, depth / 2.0),
             ),
             width,
             height,
@@ -164,18 +164,16 @@ impl ImplicitFunction<f64> for Wedge {
     }
 
     fn value(&self, p: &na::Point3<f64>) -> f64 {
+        let q = na::Vector3::new(
+            p.x.abs() - self.width / 2.0,
+            p.y.abs() - self.height / 2.0,
+            p.z.abs() - self.depth / 2.0,
+        );
         let slope = self.height / self.depth;
-        let d = p.y - slope * (p.z + self.depth / 2.0);
-        let dx = p.x.abs() - self.width / 2.0;
-        let dy = d;
-        let dz = p.z.abs() - self.depth / 2.0;
-
-        let outside_distance = na::Vector3::new(dx.max(0.0), dy.max(0.0), dz.max(0.0)).norm();
-        let inside_distance = dx.min(0.0).min(dy.min(0.0)).min(dz.min(0.0)); // Corrected
-
-        outside_distance + inside_distance
+        q.x.max(q.y)
+            .max(q.z)
+            .max((p.y - slope * p.z) / (1.0 + slope * slope).sqrt())
     }
-
     fn normal(&self, p: &na::Point3<f64>) -> na::Vector3<f64> {
         // Approximate normal calculation for a wedge
         let slope = self.height / self.depth;
@@ -216,17 +214,10 @@ impl ImplicitFunction<f64> for Pyramid {
 
     fn value(&self, p: &na::Point3<f64>) -> f64 {
         let slope = self.height / (self.base_width / 2.0);
-        let d = p.y - slope * (p.x.abs() + p.z.abs());
-        let dx = p.x.abs() - self.base_width / 2.0;
-        let dy = d;
-        let dz = p.z.abs() - self.base_width / 2.0;
-
-        let outside_distance = na::Vector3::new(dx.max(0.0), dy.max(0.0), dz.max(0.0)).norm();
-        let inside_distance = dx.min(0.0).max(dy.min(0.0)).max(dz.min(0.0));
-
-        outside_distance + inside_distance
+        (-p.y)
+            .max((p.y + slope * p.x.abs() - self.height) / (1.0 + slope * slope).sqrt())
+            .max((p.y + slope * p.z.abs() - self.height) / (1.0 + slope * slope).sqrt())
     }
-
     fn normal(&self, p: &na::Point3<f64>) -> na::Vector3<f64> {
         // Approximate normal calculation for a pyramid
         let slope = self.height / (self.base_width / 2.0);
@@ -260,7 +251,18 @@ pub fn smooth_difference(d1: f64, d2: f64, k: f64) -> f64 {
     d1 * (1.0 - h) - d2 * h + k * h * (1.0 - h)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, IntoPrimitive, TryFromPrimitive, Hash)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    IntoPrimitive,
+    TryFromPrimitive,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
+)]
 #[repr(u32)]
 pub enum BooleanOperation {
     None,
@@ -306,11 +308,6 @@ impl BooleanOperation {
     }
 }
 
-pub(crate) const SPHERE_RADIUS: f64 = 1.0;
-pub(crate) const CUBOID_DIMENSIONS: [f64; 3] = [1.0, 1.0, 1.0];
-pub(crate) const CYLINDER_RADIUS: f64 = 0.5;
-pub(crate) const CYLINDER_HEIGHT: f64 = 2.0;
-
 pub struct CompoundShape {
     primitive: Option<Box<dyn ImplicitFunction<f64>>>,
     children: Vec<Self>,
@@ -323,15 +320,27 @@ pub struct CompoundShape {
 impl CompoundShape {
     pub fn new(node: &TreeNode) -> Option<Self> {
         let primitive: Option<Box<dyn ImplicitFunction<f64>>> = match node.primitive_type {
-            PrimitiveType::Sphere => Some(Box::new(Sphere::new(SPHERE_RADIUS))),
-            PrimitiveType::Cuboid => {
-                Some(Box::new(Cuboid::new(na::Vector3::from(CUBOID_DIMENSIONS))))
+            PrimitiveType::Sphere => {
+                Some(Box::new(Sphere::new(node.dimensions.sphere_radius as f64)))
             }
-            PrimitiveType::Cylinder => {
-                Some(Box::new(Cylinder::new(CYLINDER_RADIUS, CYLINDER_HEIGHT)))
-            }
-            PrimitiveType::Wedge => Some(Box::new(Wedge::new(1.0, 1.0, 1.0))),
-            PrimitiveType::Pyramid => Some(Box::new(Pyramid::new(1.0, 1.0))),
+            PrimitiveType::Cuboid => Some(Box::new(Cuboid::new(na::Vector3::new(
+                node.dimensions.size[0] as f64,
+                node.dimensions.size[1] as f64,
+                node.dimensions.size[2] as f64,
+            )))),
+            PrimitiveType::Cylinder => Some(Box::new(Cylinder::new(
+                node.dimensions.cylinder_radius as f64,
+                node.dimensions.cylinder_height as f64,
+            ))),
+            PrimitiveType::Wedge => Some(Box::new(Wedge::new(
+                node.dimensions.size[0] as f64,
+                node.dimensions.size[1] as f64,
+                node.dimensions.size[2] as f64,
+            ))),
+            PrimitiveType::Pyramid => Some(Box::new(Pyramid::new(
+                node.dimensions.size[0] as f64,
+                node.dimensions.size[1] as f64,
+            ))),
             PrimitiveType::None => None,
         };
         let operation = node.effective_operation();

@@ -1,7 +1,18 @@
 use num_enum::{IntoPrimitive, TryFromPrimitive};
 use std::convert::TryFrom;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, IntoPrimitive, TryFromPrimitive, Hash)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    IntoPrimitive,
+    TryFromPrimitive,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
+)]
 #[repr(u32)]
 pub enum PrimitiveType {
     None = 0,

@@ -107,7 +107,7 @@ use crate::scene::inputs::resources::*;
 //     let initial_distance = 10.0;
 //     let target = Vec3::ZERO;
 //     let camera_transform = Transform::from_xyz(0.0, 5.0, 10.0).looking_at(target, Vec3::Y);
-    
+
 //     commands.insert_resource(CameraTarget(Transform {
 //         translation: target,
 //         ..default()

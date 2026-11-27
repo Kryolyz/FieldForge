@@ -6,9 +6,7 @@ use bevy::prelude::{Quat, Transform, Vec3};
 use serde_json::{json, Value};
 
 use crate::scene::tesselate::resources::PrimitiveType;
-use crate::scene::tesselate::shapes::{
-    BooleanOperation, CUBOID_DIMENSIONS, CYLINDER_HEIGHT, CYLINDER_RADIUS, SPHERE_RADIUS,
-};
+use crate::scene::tesselate::shapes::BooleanOperation;
 use crate::ui::resources::{Tree, TreeNode};
 
 pub fn run_demo(mut args: impl Iterator<Item = OsString>) -> Result<(), String> {
@@ -118,10 +116,12 @@ fn python_executable() -> OsString {
 fn encode_node(node: &TreeNode) -> Result<Option<Value>, String> {
     let primitive = match node.primitive_type {
         PrimitiveType::None => Value::Null,
-        PrimitiveType::Sphere => json!({ "kind": "sphere", "radius": SPHERE_RADIUS }),
-        PrimitiveType::Cuboid => json!({ "kind": "cuboid", "dimensions": CUBOID_DIMENSIONS }),
+        PrimitiveType::Sphere => {
+            json!({ "kind": "sphere", "radius": node.dimensions.sphere_radius })
+        }
+        PrimitiveType::Cuboid => json!({ "kind": "cuboid", "dimensions": node.dimensions.size }),
         PrimitiveType::Cylinder => {
-            json!({ "kind": "cylinder", "radius": CYLINDER_RADIUS, "height": CYLINDER_HEIGHT })
+            json!({ "kind": "cylinder", "radius": node.dimensions.cylinder_radius, "height": node.dimensions.cylinder_height })
         }
         primitive => {
             return Err(format!(

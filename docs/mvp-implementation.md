@@ -1,0 +1,92 @@
+# Modelling interaction MVP
+
+## Goal
+
+Build, dimension, position, constrain, revise, save, and export a small compound
+shape without calculating coordinates by hand. Preserve existing Boolean tools.
+
+## Product decisions
+
+- World coordinates use the existing Y-up convention. Document units default to
+  millimetres; export uses the same explicit unit conversion.
+- Selection is shared by the object tree, inspector, and viewport. Editable
+  operand outlines remain available independently of the combined result.
+- Dimensions belong to primitives, not arbitrary nonuniform transform scales.
+- Position relationships use world-axis coordinates and semantic anchors
+  (center and primitive bounds planes). Boolean nesting is independent of the
+  relationship graph. Rotated bounds references are labelled as world bounds;
+  arbitrary tilted-face mating is outside this MVP.
+- A relation drives one translation axis, or an object's orientation. Other
+  degrees of freedom remain editable. Each driven component has one owner.
+  Dependencies are directional and acyclic, including transform parenting.
+- Dragging a driven translation component changes its relation offset; locked
+  orientation cannot silently break a relation. Removing a relation preserves
+  the current pose. Deleting referenced objects removes affected relations and
+  preserves surviving objects' world poses.
+- Snapping defaults on. Ctrl inverts it only while held. Movement snaps deltas,
+  preserving initial offsets. Placement starts on the world grid. Numeric input
+  overrides snapping. Auto steps use 1/2/5 decades at the selected object's depth,
+  with hysteresis; the step freezes for each interaction.
+- Escape cancels a manipulation. A complete manipulation is one undo entry.
+- Project files preserve geometry, IDs, relationships, units, and grid settings.
+
+## Implementation order and acceptance
+
+### 1. Model foundation
+
+- Add primitive dimensions and stable lookup/world-transform helpers.
+- Add an editor/document state separate from the geometry tree.
+- Add snapshot transactions, undo/redo, validation, and versioned JSON files.
+- Route both tessellation and STEP through the same dimensions.
+- Verify dimension propagation, transforms, history, and file round trips.
+
+### 2. Selection and manipulation
+
+- Compact tree plus selected-object inspector; add, duplicate, delete.
+- Ray picking against operand geometry, including cutters; selected outlines.
+- World-axis move arrows, plane handles, rotation rings, dimension handles.
+- G/R then X/Y/Z, exact numeric entry, Enter, Escape; F frames selection.
+- Clickable orthographic/isometric views, origin, reference planes, grid.
+- Gate camera and shortcuts against inspector/text focus.
+- Verify tree/viewport selection sync, mouse and keyboard manipulation, cancel,
+  one-step undo, rotated/nested objects, and hidden cutter selection.
+
+### 3. Adaptive snapping
+
+- Visible snap toggle, Auto/fixed interval, current interval readout.
+- Estimate world-units-per-pixel at the selection depth; choose a 1/2/5 step.
+- Freeze interval and starting pose during drag; Ctrl temporarily inverts snap.
+- Verify decade boundaries, hysteresis, negative deltas, offset preservation,
+  zoom behavior, modifier changes, and exact entry.
+
+### 4. Relationships
+
+- Per-axis center alignment, signed offsets, min/center/max bound alignment and
+  gaps, plus orientation matching to the world or another object.
+- Inspector workflow: select moving object, choose reference/anchors/axes,
+  preview through resolved pose, apply; viewport reference-pick mode.
+- Display/edit offsets in the viewport; driven-axis feedback in inspector.
+- Resolve relationships before geometry generation; validate cycles and stale
+  IDs before committing. Undo restores both geometry and relationships.
+- Verify dependent updates on moving/resizing/rotating references, nested parent
+  conversions, rejection without mutation, and deletion/duplication behavior.
+
+### 5. Responsive integration and verification
+
+- Keep operand/gizmo feedback immediate; generate compound mesh on a worker.
+  Coalesce edits and discard stale results. Export uses the resolved document.
+- Verify a box with a centered cylindrical cut: resize box, retain alignment,
+  adjust constrained offset by dragging, cancel/undo, save/reopen, STEP export.
+- Run Rust tests, formatting, compile checks, STEP round trip, and a native UI
+  smoke test. Record actual coverage and any remaining limitations below.
+
+## Outside this MVP
+
+Sketches, general simultaneous constraint solving, arbitrary topology-based
+face/edge references, tangency, assemblies, expression language, and new Boolean
+operators. Existing STEP limitations for unsupported primitives and smooth
+operations remain explicit.
+
+## Delivery notes
+
+Implementation and verification results will be recorded here as work lands.

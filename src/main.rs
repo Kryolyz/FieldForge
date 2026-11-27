@@ -2,6 +2,7 @@
 // use std::hash::Hash;
 
 use bevy::{prelude::*, winit::WinitSettings};
+mod editor;
 mod scene;
 mod step_export;
 mod ui;
@@ -21,7 +22,7 @@ fn main() {
     }
 
     App::new()
-        .insert_resource(WinitSettings::desktop_app())
+        .insert_resource(WinitSettings::game())
         .init_resource::<OccupiedScreenSpace>()
         .add_plugins(DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {
@@ -33,6 +34,9 @@ fn main() {
         .add_plugins(EguiPlugin)
         .add_plugins(ScenePlugin)
         .add_plugins(UiPlugin)
-        .add_systems(Update, scene::inputs::camera_orbit_controls)
+        .add_systems(
+            Update,
+            scene::inputs::camera_orbit_controls.after(ui::EditorUiSet),
+        )
         .run();
 }

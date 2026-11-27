@@ -6,6 +6,7 @@ use bevy::render::camera::Viewport;
 use bevy::render::mesh::{Indices, PrimitiveTopology};
 use bevy::render::render_asset::RenderAssetUsages;
 use nalgebra::Point3;
+use std::sync::{mpsc, Mutex};
 use tessellation::{ImplicitFunction, ManifoldDualContouring};
 
 use crate::ui::resources::Tree;
@@ -23,12 +24,28 @@ struct SceneMesh;
 
 impl Plugin for ScenePlugin {
     fn build(&self, app: &mut App) {
-        app.add_event::<RegenerateSceneEvent>()
+        app.init_resource::<MeshGeneration>()
+            .add_event::<RegenerateSceneEvent>()
             .add_systems(Startup, setup)
             .add_systems(PostUpdate, regenerate_scene);
     }
 }
 
+#[derive(Resource, Default)]
+struct MeshGeneration {
+    revision: u64,
+    pending: Option<(u64, Mutex<mpsc::Receiver<Result<Option<Mesh>, String>>>)>,
+    queued: Option<Tree>,
+}
+fn build_mesh(tree: &Tree) -> Result<Option<Mesh>, String> {
+    match CompoundShape::new(&tree.root) {
+        Some(shape) => generate_mesh(&shape)
+            .map(Some)
+            .ok_or_else(|| "Could not tessellate the scene".into()),
+        None => Ok(None),
+    }
+}
+#[allow(clippy::too_many_arguments)]
 fn regenerate_scene(
     mut events: EventReader<RegenerateSceneEvent>,
     mut commands: Commands,
@@ -36,40 +53,89 @@ fn regenerate_scene(
     mut materials: ResMut<Assets<StandardMaterial>>,
     scene_meshes: Query<Entity, With<SceneMesh>>,
     tree: Res<Tree>,
+    mut generation: Local<MeshGeneration>,
+    mut editor: Option<ResMut<crate::editor::Editor>>,
+    event_loop: Option<NonSend<bevy::winit::EventLoopProxy<bevy::winit::WakeUp>>>,
 ) {
-    if events.read().count() == 0 {
-        return;
+    if events.read().count() > 0 {
+        generation.revision += 1;
+        generation.queued = Some(tree.clone());
     }
-
-    let mesh = match CompoundShape::new(&tree.root) {
-        Some(shape) => match generate_mesh(&shape) {
-            Some(mesh) => Some(mesh),
-            None => {
-                warn!("Could not tessellate the scene");
-                return;
-            }
-        },
-        None => None,
-    };
-
-    for entity in &scene_meshes {
-        commands.entity(entity).despawn();
-    }
-
-    if let Some(mesh) =
-        mesh.filter(|mesh| mesh.indices().is_some_and(|indices| !indices.is_empty()))
-    {
-        commands.spawn((
-            PbrBundle {
-                mesh: meshes.add(mesh),
-                material: materials.add(StandardMaterial {
-                    base_color: Color::linear_rgba(1.0, 1.0, 0.0, 1.0),
-                    ..default()
-                }),
-                ..default()
+    let result = generation
+        .pending
+        .as_ref()
+        .and_then(
+            |(revision, receiver)| match receiver.lock().unwrap().try_recv() {
+                Ok(result) => Some((*revision, result)),
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    Some((*revision, Err("Mesh worker stopped unexpectedly".into())))
+                }
+                Err(mpsc::TryRecvError::Empty) => None,
             },
-            SceneMesh,
-        ));
+        );
+    if let Some((revision, result)) = result {
+        generation.pending = None;
+        if revision == generation.revision {
+            match result {
+                Ok(mesh) => {
+                    info!(
+                        "Applying mesh revision {revision}, vertices {:?}",
+                        mesh.as_ref().map(|m| m.count_vertices())
+                    );
+                    for entity in &scene_meshes {
+                        commands.entity(entity).despawn();
+                    }
+                    if let Some(mesh) = mesh
+                        .filter(|mesh| mesh.indices().is_some_and(|indices| !indices.is_empty()))
+                    {
+                        commands.spawn((
+                            PbrBundle {
+                                mesh: meshes.add(mesh),
+                                material: materials.add(StandardMaterial {
+                                    base_color: Color::srgb(0.48, 0.66, 0.79),
+                                    perceptual_roughness: 0.6,
+                                    cull_mode: None,
+                                    ..default()
+                                }),
+                                ..default()
+                            },
+                            SceneMesh,
+                        ));
+                    }
+                }
+                Err(error) => {
+                    warn!("{error}");
+                    if let Some(editor) = editor.as_mut() {
+                        editor.status = format!(
+                            "{error}; showing previous result and current operand outlines"
+                        );
+                    }
+                }
+            }
+        }
+    }
+    if generation.pending.is_none() {
+        if let Some(tree) = generation.queued.take() {
+            let revision = generation.revision;
+            let (sender, receiver) = mpsc::channel();
+            let wake = event_loop.map(|proxy| (*proxy).clone());
+            match std::thread::Builder::new()
+                .name("fieldforge-mesh".into())
+                .spawn(move || {
+                    let result = build_mesh(&tree);
+                    let _ = sender.send(result);
+                    if let Some(wake) = wake {
+                        let _ = wake.send_event(bevy::winit::WakeUp);
+                    }
+                }) {
+                Ok(_) => generation.pending = Some((revision, Mutex::new(receiver))),
+                Err(error) => {
+                    if let Some(editor) = editor.as_mut() {
+                        editor.status = format!("Could not start mesh worker: {error}");
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -124,7 +190,7 @@ fn setup(mut commands: Commands, window: Query<&Window>) {
     );
 
     // Camera
-    let initial_distance = 10.0;
+    let initial_distance = Vec3::new(0.0, 5.0, 10.0).length();
     let target = Vec3::ZERO;
     let camera_transform = Transform::from_xyz(0.0, 5.0, 10.0).looking_at(target, Vec3::Y);
 
@@ -151,14 +217,22 @@ fn setup(mut commands: Commands, window: Query<&Window>) {
         .insert(OrbitCamera {
             target,
             distance: initial_distance,
-            sensitivity: 0.1,
+            sensitivity: 0.006,
         });
 
     commands.insert_resource(AmbientLight {
         color: Color::WHITE,
-        brightness: 100.0,
+        brightness: 600.0,
     });
 
+    commands.spawn(DirectionalLightBundle {
+        directional_light: DirectionalLight {
+            illuminance: 8000.0,
+            ..default()
+        },
+        transform: Transform::from_xyz(4.0, 8.0, 5.0).looking_at(Vec3::ZERO, Vec3::Y),
+        ..default()
+    });
     commands.spawn(PointLightBundle {
         point_light: PointLight {
             intensity: 1500.0,
@@ -187,7 +261,7 @@ mod tests {
             .add_systems(PostUpdate, regenerate_scene);
 
         let other_mesh = app.world_mut().spawn(Handle::<Mesh>::default()).id();
-        app.update();
+        settle(&mut app);
         assert!(scene_extents(app.world_mut()).is_none());
 
         app.world_mut()
@@ -198,7 +272,7 @@ mod tests {
                 ..default()
             });
         app.world_mut().send_event(RegenerateSceneEvent);
-        app.update();
+        settle(&mut app);
         let (min, max) = scene_extents(app.world_mut()).unwrap();
         assert!(min[1] < -0.9 && max[1] > 0.9);
         assert!(min[0] > -0.6 && max[0] < 0.6);
@@ -207,7 +281,7 @@ mod tests {
             Transform::from_xyz(5.0, 0.0, 0.0).with_rotation(Quat::from_rotation_z(FRAC_PI_2));
         app.world_mut().send_event(RegenerateSceneEvent);
         app.world_mut().send_event(RegenerateSceneEvent);
-        app.update();
+        settle(&mut app);
         let (min, max) = scene_extents(app.world_mut()).unwrap();
         assert!(min[0] > 3.9 && min[0] < 4.1);
         assert!(max[0] > 5.9 && max[0] < 6.1);
@@ -215,7 +289,7 @@ mod tests {
 
         app.world_mut().resource_mut::<Tree>().root.children.clear();
         app.world_mut().send_event(RegenerateSceneEvent);
-        app.update();
+        settle(&mut app);
         assert!(scene_extents(app.world_mut()).is_none());
         assert!(app.world().get_entity(other_mesh).is_some());
     }
@@ -236,6 +310,14 @@ mod tests {
         assert!(shape.bbox().contains(&center));
         assert!((shape.value(&center) + 1.0).abs() < 1e-6);
         assert!(shape.value(&Point3::new(7.0, 0.0, 0.0)) > 0.0);
+    }
+
+    fn settle(app: &mut App) {
+        // Allow the worker to complete, including queued revisions.
+        for _ in 0..100 {
+            app.update();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
     }
 
     fn scene_extents(world: &mut World) -> Option<([f32; 3], [f32; 3])> {

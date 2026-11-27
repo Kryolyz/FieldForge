@@ -32,6 +32,9 @@ impl Default for StepExportPanel {
 }
 
 impl StepExportPanel {
+    pub(super) fn set_scale(&mut self, scale: f64) {
+        self.scale = scale;
+    }
     pub(super) fn show(&mut self, ui: &mut egui::Ui) -> bool {
         if let Some(pending) = &self.pending {
             match pending.try_recv() {
@@ -49,10 +52,6 @@ impl StepExportPanel {
 
         let requested = ui
             .add_enabled_ui(self.pending.is_none(), |ui| {
-                ui.horizontal(|ui| {
-                    ui.label("mm per scene unit");
-                    ui.add(egui::DragValue::new(&mut self.scale).speed(0.1));
-                });
                 ui.button("Export STEP…")
                     .on_hover_text("Save the current scene as a STEP AP242 solid")
                     .clicked()
