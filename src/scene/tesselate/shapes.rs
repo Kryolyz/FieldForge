@@ -239,14 +239,23 @@ pub fn difference(d1: f64, d2: f64) -> f64 {
     d1.max(-d2)
 }
 pub fn smooth_union(d1: f64, d2: f64, k: f64) -> f64 {
+    if !k.is_finite() || k <= 0.0 {
+        return union(d1, d2);
+    }
     let h = (0.5 + 0.5 * (d2 - d1) / k).clamp(0.0, 1.0);
-    d1 * (1.0 - h) + d2 * h - k * h * (1.0 - h)
+    d2 * (1.0 - h) + d1 * h - k * h * (1.0 - h)
 }
 pub fn smooth_intersection(d1: f64, d2: f64, k: f64) -> f64 {
+    if !k.is_finite() || k <= 0.0 {
+        return intersection(d1, d2);
+    }
     let h = (0.5 - 0.5 * (d2 - d1) / k).clamp(0.0, 1.0);
-    d1 * (1.0 - h) + d2 * h + k * h * (1.0 - h)
+    d2 * (1.0 - h) + d1 * h + k * h * (1.0 - h)
 }
 pub fn smooth_difference(d1: f64, d2: f64, k: f64) -> f64 {
+    if !k.is_finite() || k <= 0.0 {
+        return difference(d1, d2);
+    }
     let h = (0.5 - 0.5 * (d2 + d1) / k).clamp(0.0, 1.0);
     d1 * (1.0 - h) - d2 * h + k * h * (1.0 - h)
 }
@@ -438,6 +447,34 @@ impl ImplicitFunction<f64> for CompoundShape {
 mod tests {
     use super::*;
     use bevy::prelude::Transform;
+
+    #[test]
+    fn smooth_operations_match_hard_limits_and_have_continuous_first_derivatives() {
+        let k = 0.5;
+        for (a, b) in [(-1.0, 2.0), (2.0, -1.0), (0.7, 2.0), (-2.0, -0.7)] {
+            assert_eq!(smooth_union(a, b, k), union(a, b));
+            assert_eq!(smooth_intersection(a, b, k), intersection(a, b));
+            assert_eq!(smooth_union(a, b, 0.0), union(a, b));
+            assert_eq!(smooth_intersection(a, b, 0.0), intersection(a, b));
+            assert_eq!(smooth_difference(a, b, 0.0), difference(a, b));
+        }
+        for i in -40..=40 {
+            let a = i as f64 / 20.0;
+            assert!((smooth_union(a, 0.0, k) + smooth_intersection(-a, 0.0, k)).abs() < 1e-12);
+            assert!((smooth_difference(a, 0.2, k) - smooth_intersection(a, -0.2, k)).abs() < 1e-12);
+            assert!((smooth_union(a, 0.2, k) - smooth_union(0.2, a, k)).abs() < 1e-12);
+        }
+        let eps = 1e-6;
+        for f in [smooth_union, smooth_intersection] {
+            for seam in [-k, k] {
+                let left = (f(seam, 0.0, k) - f(seam - eps, 0.0, k)) / eps;
+                let right = (f(seam + eps, 0.0, k) - f(seam, 0.0, k)) / eps;
+                assert!((left - right).abs() < 1e-5);
+            }
+        }
+        assert_eq!(smooth_union(0.0, 0.0, k), -k / 4.0);
+        assert_eq!(smooth_intersection(0.0, 0.0, k), k / 4.0);
+    }
 
     #[test]
     fn compound_boolean_operations_combine_overlapping_spheres() {

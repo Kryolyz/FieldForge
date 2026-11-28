@@ -406,9 +406,10 @@ pub fn resolve(tree: &mut Tree, relations: &[Relation]) -> Result<(), String> {
     }
     for id in order {
         let world = tree.root.world_transform(id).unwrap();
-        let rotation = relations
+        let orientation = relations
             .iter()
-            .find(|r| r.object == id && matches!(r.kind, RelationKind::Orientation))
+            .find(|r| r.object == id && matches!(r.kind, RelationKind::Orientation));
+        let rotation = orientation
             .map(|r| {
                 r.reference
                     .and_then(|id| tree.root.world_transform(id))
@@ -416,7 +417,9 @@ pub fn resolve(tree: &mut Tree, relations: &[Relation]) -> Result<(), String> {
                     .unwrap_or(Quat::IDENTITY)
             })
             .unwrap_or(world.rotation);
-        set_world_pose(tree, id, world.translation, rotation);
+        if orientation.is_some() {
+            set_world_pose(tree, id, world.translation, rotation);
+        }
         for r in relations.iter().filter(|r| r.object == id) {
             if let RelationKind::Position {
                 axis,
@@ -492,6 +495,20 @@ mod tests {
         t.root.add_child(b);
         (t, aid, bid)
     }
+    #[test]
+    fn evaluation_does_not_rewrite_unconstrained_local_poses() {
+        let (mut tree, _, _) = sample();
+        tree.root.transform =
+            Transform::from_xyz(3.0, 4.0, -5.0).with_rotation(Quat::from_rotation_x(0.6));
+        tree.root.children[0].transform =
+            Transform::from_xyz(1.2, 6.0, -0.7).with_rotation(Quat::from_rotation_y(0.2));
+        let before = serde_json::to_string(&tree).unwrap();
+        for _ in 0..30 {
+            resolve(&mut tree, &[]).unwrap();
+        }
+        assert_eq!(serde_json::to_string(&tree).unwrap(), before);
+    }
+
     #[test]
     fn bounds_offset_follows_resize_and_drag_and_rejects_cycles_atomically() {
         let (mut t, a, b) = sample();
