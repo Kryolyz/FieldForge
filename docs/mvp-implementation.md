@@ -121,7 +121,7 @@ Implementation and verification results will be recorded here as work lands.
 
 - Added a restricted perpendicular cylinder/box family with an exact quadratic
   Bézier profile, preserved analytic faces, and separate through mounting holes.
-- Added a constraint-driven example and measured export quality reports.
+- Added a constraint-driven example and viewport blend-region/quality guides.
 - Independent STEP tests cover field/normals/volume, dimension and constraint
   edits, units, nesting, rejection safety, and a downstream Open Cascade cut.
 - See [blended mounting plate](boss-step.md) for supported layouts and limits.

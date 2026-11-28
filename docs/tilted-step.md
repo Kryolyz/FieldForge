@@ -12,7 +12,8 @@ or substitution with a conventional circular fillet is involved.
 ## Try the example
 
 Open `examples/tilted-mount.fforge.json`, enable **Curved STEP (experimental)**,
-and export. The example has an 80 × 20 × 60 mm plate, a 4 mm radius
+and export. **Highlight STEP blend regions** shows the corresponding curved
+construction guides. The example has an 80 × 20 × 60 mm plate, a 4 mm radius
 boss tilted 20 degrees, a 2 mm blend, and two 4 mm diameter mounting holes.
 Position relationships keep the boss and holes attached to the plate. The boss
 has its own orientation; it does not have an orientation-match constraint.

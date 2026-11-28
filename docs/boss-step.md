@@ -83,6 +83,17 @@ These restrictions ensure the cylinder cap, box edges, and holes do not alter
 the local two-distance blend. Edge/corner blends, arbitrary cutters through the
 transition, and interacting blends remain future work.
 
+## Viewport feedback
+
+**Highlight STEP blend regions** draws turquoise construction rings over the
+part of a supported model handled by curved export. The legend distinguishes
+the exact boss profile from a fitted sphere blend and shows the requested STEP
+tolerance. Unsupported configurations show a reason instead of invented guides.
+
+After export, the viewport shows the last exported snapshot's measured quality.
+The wording deliberately identifies a snapshot: editing the model afterward
+does not make an old measurement a measurement of the current model.
+
 ## Verification
 
 ```powershell

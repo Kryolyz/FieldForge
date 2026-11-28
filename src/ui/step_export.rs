@@ -38,6 +38,12 @@ impl Default for StepExportPanel {
 }
 
 impl StepExportPanel {
+    pub(super) fn preview_tolerance(&self) -> f64 {
+        self.tolerance_mm
+    }
+    pub(super) fn quality_label(&self) -> Option<String> {
+        self.report.clone()
+    }
     pub(super) fn set_scale(&mut self, scale: f64) {
         self.scale = scale;
     }

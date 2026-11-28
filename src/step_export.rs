@@ -47,6 +47,77 @@ pub fn run_curved_project_export(mut args: impl Iterator<Item = OsString>) -> Re
     Ok(())
 }
 
+/// Construction guides for the geometry this export mode reconstructs.
+pub fn blend_guides(
+    tree: &Tree,
+    scale: f64,
+    tolerance: f64,
+) -> Result<(Vec<Vec<Vec3>>, String), String> {
+    let prepared = PreparedStep::curved(tree, scale, tolerance)?;
+    let p = &prepared.0["root"]["primitive"];
+    let vector = |value: &Value| -> Vec3 {
+        Vec3::new(
+            value[0].as_f64().unwrap_or(0.0) as f32,
+            value[1].as_f64().unwrap_or(0.0) as f32,
+            value[2].as_f64().unwrap_or(0.0) as f32,
+        )
+    };
+    if p["kind"] == "curved_boss" {
+        let rings = p["preview_rings_mm"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|ring| {
+                ring.as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|point| vector(point) / scale as f32)
+                    .collect()
+            })
+            .collect();
+        return Ok((
+            rings,
+            format!(
+                "{} · STEP tolerance {tolerance:.5} mm",
+                if p["tilted"] == true {
+                    "Exact rational blend patches"
+                } else {
+                    "Exact Bézier blend"
+                }
+            ),
+        ));
+    }
+    if p["kind"] == "curved_spheres" {
+        let axis = vector(&p["axis"]).normalize();
+        let origin = vector(&p["origin_mm"]);
+        let side = axis
+            .cross(if axis.y.abs() < 0.9 { Vec3::Y } else { Vec3::X })
+            .normalize();
+        let up = axis.cross(side);
+        let profile = p["reference_profile"].as_array().unwrap();
+        let mut rings = vec![];
+        for i in 0..=6 {
+            let sample = &profile[i * (profile.len() - 1) / 6];
+            let z = sample[0].as_f64().unwrap() as f32;
+            let radius = sample[1].as_f64().unwrap() as f32;
+            rings.push(
+                (0..=48)
+                    .map(|j| {
+                        let a = j as f32 / 48.0 * std::f32::consts::TAU;
+                        (origin + axis * z + (side * a.cos() + up * a.sin()) * radius)
+                            / scale as f32
+                    })
+                    .collect(),
+            );
+        }
+        return Ok((
+            rings,
+            format!("Fitted sphere blend · STEP tolerance {tolerance:.5} mm"),
+        ));
+    }
+    Ok((vec![], "Analytic STEP surfaces".into()))
+}
+
 pub fn report_summary(report: &Value) -> String {
     format!(
         "Measured deviation {:.6} mm (sampled); {} faces",

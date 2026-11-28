@@ -31,6 +31,11 @@ struct Drag {
 #[derive(Resource, Default)]
 pub struct ViewportState {
     pub tool: Tool,
+    pub show_blend_regions: bool,
+    pub preview_signature: String,
+    pub blend_guides: Vec<Vec<Vec3>>,
+    pub preview_hint: String,
+    pub last_export_quality: Option<String>,
     drag: Option<Drag>,
 }
 impl ViewportState {
@@ -293,6 +298,36 @@ pub fn show(
                 }
             }
         }
+    }
+    if state.show_blend_regions {
+        for ring in &state.blend_guides {
+            for pair in ring.windows(2) {
+                world_line(
+                    &painter,
+                    &view,
+                    pair[0],
+                    pair[1],
+                    Color32::from_rgb(70, 225, 195),
+                    2.0,
+                );
+            }
+        }
+        painter.text(
+            rect.left_top() + egui::vec2(14.0, 48.0),
+            egui::Align2::LEFT_TOP,
+            &state.preview_hint,
+            egui::FontId::proportional(12.0),
+            Color32::from_rgb(70, 225, 195),
+        );
+    }
+    if let Some(quality) = &state.last_export_quality {
+        painter.text(
+            rect.left_bottom() + egui::vec2(14.0, -35.0),
+            egui::Align2::LEFT_BOTTOM,
+            format!("Last export snapshot: {quality}"),
+            egui::FontId::proportional(12.0),
+            Color32::LIGHT_GRAY,
+        );
     }
     let mut handle: Option<(usize, Option<usize>)> = None;
     if let (Some(id), Some(t)) = (e.selected, selected) {

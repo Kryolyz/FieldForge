@@ -440,6 +440,7 @@ fn editor_ui(
   ui.heading("Objects");let mut selected=e.selected;
   egui::ScrollArea::vertical().id_source("tree_scroll").max_height((ui.available_height()-250.).max(100.)).show(ui,|ui| {tree_row(ui,&mut tree.root,&mut selected);});e.selected=selected;
   ui.separator();ui.checkbox(&mut e.show_operands,"Show operand outlines");
+  ui.checkbox(&mut state.show_blend_regions,"Highlight STEP blend regions");
   ui.collapsing("Project",|ui| {ui.label("Project file path");ui.text_edit_singleline(&mut e.path);ui.horizontal(|ui| {if ui.button("Save").clicked() {save(&tree,&mut e);}if ui.button("Open").clicked() {open(&mut tree,&mut e);}});ui.label("Millimetres per scene unit");ui.add(egui::DragValue::new(&mut e.millimetres_per_unit).range(0.0001..=10000.).speed(0.1));});
   #[cfg(windows)] {ui.separator();export.set_scale(e.millimetres_per_unit as f64);export_requested=export.show(ui);}
   ui.collapsing("Controls",|ui| {ui.label("Left click: select\nG / R: move / rotate\nX / Y / Z: choose axis\nType: exact mm / degrees\nEnter: confirm / Esc: cancel\nCtrl: invert snapping\nShift+D: duplicate\nDelete: remove / F: frame\nCtrl+S / O: save / open\nRight drag: orbit\nMiddle drag: pan / Wheel: zoom");});
@@ -522,6 +523,37 @@ fn editor_ui(
         if let Some(before) = e.pending_edit.take() {
             if before.fingerprint() != Document::capture(&tree, &e).fingerprint() {
                 e.commit(before);
+            }
+        }
+    }
+    #[cfg(windows)]
+    let preview_tolerance = export.preview_tolerance();
+    #[cfg(not(windows))]
+    let preview_tolerance = 0.01;
+    #[cfg(windows)]
+    {
+        state.last_export_quality = export.quality_label();
+    }
+    if state.show_blend_regions {
+        let signature = format!(
+            "{}:{preview_tolerance}",
+            Document::capture(&tree, &e).fingerprint()
+        );
+        if signature != state.preview_signature {
+            state.preview_signature = signature;
+            match crate::step_export::blend_guides(
+                &tree,
+                e.millimetres_per_unit as f64,
+                preview_tolerance,
+            ) {
+                Ok((guides, hint)) => {
+                    state.blend_guides = guides;
+                    state.preview_hint = hint;
+                }
+                Err(error) => {
+                    state.blend_guides.clear();
+                    state.preview_hint = format!("STEP region unavailable: {error}");
+                }
             }
         }
     }
