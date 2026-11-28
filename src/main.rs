@@ -2,6 +2,8 @@
 // use std::hash::Hash;
 
 use bevy::{prelude::*, winit::WinitSettings};
+mod boss_step;
+mod curved_step;
 mod editor;
 mod scene;
 mod step_export;
@@ -17,8 +19,9 @@ fn main() {
     let result = match command.as_deref().and_then(|s| s.to_str()) {
         Some("--export-step-demo") => Some(step_export::run_demo(args)),
         Some("--export-step") => Some(step_export::run_project_export(args)),
+        Some("--export-curved-step") => Some(step_export::run_curved_project_export(args)),
         Some(_) => {
-            eprintln!("Unknown argument. Use --export-step <project.fforge.json> <output.step> or launch without arguments.");
+            eprintln!("Unknown argument. Use --export-step <project.fforge.json> <output.step> or --export-curved-step <project.fforge.json> <output.step> <tolerance-mm>, or launch without arguments.");
             std::process::exit(1);
         }
         None => None,

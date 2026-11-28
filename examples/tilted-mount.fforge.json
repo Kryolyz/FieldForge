@@ -1,0 +1,315 @@
+{
+  "version": 1,
+  "tree": {
+    "root": {
+      "id": 6,
+      "name": "Tilted mounting plate",
+      "primitive_type": "None",
+      "children": [
+        {
+          "id": 3,
+          "name": "Blended boss",
+          "primitive_type": "None",
+          "children": [
+            {
+              "id": 1,
+              "name": "Plate",
+              "primitive_type": "Cuboid",
+              "children": [],
+              "collapsed": false,
+              "transform": [
+                [
+                  0,
+                  10,
+                  0
+                ],
+                [
+                  0,
+                  0,
+                  0,
+                  1
+                ]
+              ],
+              "dimensions": {
+                "size": [
+                  80,
+                  20,
+                  60
+                ],
+                "sphere_radius": 1,
+                "cylinder_radius": 1,
+                "cylinder_height": 2
+              },
+              "operation": "Union",
+              "blend_radius": 0.5
+            },
+            {
+              "id": 2,
+              "name": "Tilted boss (20 degrees)",
+              "primitive_type": "Cylinder",
+              "children": [],
+              "collapsed": false,
+              "transform": [
+                [
+                  0,
+                  21,
+                  0
+                ],
+                [
+                  0,
+                  0,
+                  -0.17364817766693033,
+                  0.984807753012208
+                ]
+              ],
+              "dimensions": {
+                "size": [
+                  1,
+                  1,
+                  1
+                ],
+                "sphere_radius": 6,
+                "cylinder_radius": 4,
+                "cylinder_height": 20
+              },
+              "operation": "Union",
+              "blend_radius": 0.5
+            }
+          ],
+          "collapsed": false,
+          "transform": [
+            [
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              0,
+              1
+            ]
+          ],
+          "dimensions": {
+            "size": [
+              1,
+              1,
+              1
+            ],
+            "sphere_radius": 1,
+            "cylinder_radius": 1,
+            "cylinder_height": 2
+          },
+          "operation": "SmoothUnion",
+          "blend_radius": 2
+        },
+        {
+          "id": 4,
+          "name": "Mounting hole 1",
+          "primitive_type": "Cylinder",
+          "children": [],
+          "collapsed": false,
+          "transform": [
+            [
+              -28,
+              10,
+              0
+            ],
+            [
+              0,
+              0,
+              0,
+              1
+            ]
+          ],
+          "dimensions": {
+            "size": [
+              1,
+              1,
+              1
+            ],
+            "sphere_radius": 2,
+            "cylinder_radius": 2,
+            "cylinder_height": 28
+          },
+          "operation": "Union",
+          "blend_radius": 0.5
+        },
+        {
+          "id": 5,
+          "name": "Mounting hole 2",
+          "primitive_type": "Cylinder",
+          "children": [],
+          "collapsed": false,
+          "transform": [
+            [
+              28,
+              10,
+              0
+            ],
+            [
+              0,
+              0,
+              0,
+              1
+            ]
+          ],
+          "dimensions": {
+            "size": [
+              1,
+              1,
+              1
+            ],
+            "sphere_radius": 2,
+            "cylinder_radius": 2,
+            "cylinder_height": 28
+          },
+          "operation": "Union",
+          "blend_radius": 0.5
+        }
+      ],
+      "collapsed": false,
+      "transform": [
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          1
+        ]
+      ],
+      "dimensions": {
+        "size": [
+          1,
+          1,
+          1
+        ],
+        "sphere_radius": 1,
+        "cylinder_radius": 1,
+        "cylinder_height": 2
+      },
+      "operation": "Difference",
+      "blend_radius": 0.5
+    }
+  },
+  "relations": [
+    {
+      "object": 2,
+      "reference": 1,
+      "kind": {
+        "Position": {
+          "axis": 0,
+          "own": "Center",
+          "target": "Center",
+          "offset": 0
+        }
+      }
+    },
+    {
+      "object": 2,
+      "reference": 1,
+      "kind": {
+        "Position": {
+          "axis": 1,
+          "own": "Center",
+          "target": "Max",
+          "offset": 1
+        }
+      }
+    },
+    {
+      "object": 2,
+      "reference": 1,
+      "kind": {
+        "Position": {
+          "axis": 2,
+          "own": "Center",
+          "target": "Center",
+          "offset": 0
+        }
+      }
+    },
+    {
+      "object": 4,
+      "reference": 1,
+      "kind": {
+        "Position": {
+          "axis": 0,
+          "own": "Center",
+          "target": "Center",
+          "offset": -28
+        }
+      }
+    },
+    {
+      "object": 4,
+      "reference": 1,
+      "kind": {
+        "Position": {
+          "axis": 1,
+          "own": "Center",
+          "target": "Center",
+          "offset": 0
+        }
+      }
+    },
+    {
+      "object": 4,
+      "reference": 1,
+      "kind": {
+        "Position": {
+          "axis": 2,
+          "own": "Center",
+          "target": "Center",
+          "offset": 0
+        }
+      }
+    },
+    {
+      "object": 5,
+      "reference": 1,
+      "kind": {
+        "Position": {
+          "axis": 0,
+          "own": "Center",
+          "target": "Center",
+          "offset": 28
+        }
+      }
+    },
+    {
+      "object": 5,
+      "reference": 1,
+      "kind": {
+        "Position": {
+          "axis": 1,
+          "own": "Center",
+          "target": "Center",
+          "offset": 0
+        }
+      }
+    },
+    {
+      "object": 5,
+      "reference": 1,
+      "kind": {
+        "Position": {
+          "axis": 2,
+          "own": "Center",
+          "target": "Center",
+          "offset": 0
+        }
+      }
+    }
+  ],
+  "grid": {
+    "enabled": true,
+    "automatic": true,
+    "step": 0.5
+  },
+  "millimetres_per_unit": 1
+}

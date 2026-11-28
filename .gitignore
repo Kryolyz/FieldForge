@@ -45,3 +45,7 @@ Desktop.ini
 # Ignore cargo-audit vulnerability report
 cargo-audit.toml
 cargo-audit.html
+
+# Python exporter and test bytecode
+__pycache__/
+*.py[cod]

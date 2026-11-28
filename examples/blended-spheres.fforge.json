@@ -1,0 +1,109 @@
+{
+  "version": 1,
+  "tree": {
+    "root": {
+      "id": 1,
+      "name": "Blended spheres",
+      "primitive_type": "None",
+      "children": [
+        {
+          "id": 2,
+          "name": "Sphere A",
+          "primitive_type": "Sphere",
+          "children": [],
+          "collapsed": false,
+          "transform": [
+            [
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              0,
+              1
+            ]
+          ],
+          "dimensions": {
+            "size": [
+              20,
+              6,
+              12
+            ],
+            "sphere_radius": 10,
+            "cylinder_radius": 1,
+            "cylinder_height": 2
+          },
+          "operation": "Union",
+          "blend_radius": 0.5
+        },
+        {
+          "id": 3,
+          "name": "Sphere B",
+          "primitive_type": "Sphere",
+          "children": [],
+          "collapsed": false,
+          "transform": [
+            [
+              15,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              0,
+              1
+            ]
+          ],
+          "dimensions": {
+            "size": [
+              20,
+              6,
+              12
+            ],
+            "sphere_radius": 8,
+            "cylinder_radius": 1,
+            "cylinder_height": 2
+          },
+          "operation": "Union",
+          "blend_radius": 0.5
+        }
+      ],
+      "collapsed": false,
+      "transform": [
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          1
+        ]
+      ],
+      "dimensions": {
+        "size": [
+          1,
+          1,
+          1
+        ],
+        "sphere_radius": 1,
+        "cylinder_radius": 1,
+        "cylinder_height": 2
+      },
+      "operation": "SmoothUnion",
+      "blend_radius": 3
+    }
+  },
+  "relations": [],
+  "grid": {
+    "enabled": true,
+    "automatic": true,
+    "step": 1
+  },
+  "millimetres_per_unit": 1
+}

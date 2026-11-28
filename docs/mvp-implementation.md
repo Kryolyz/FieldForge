@@ -105,3 +105,36 @@ Implementation and verification results will be recorded here as work lands.
   the mounting-plate example and analytic circular edges); formatting and diff
   whitespace checks. The example also exports successfully using automatic
   Python-environment discovery. Third-party CAD importer testing remains pending.
+
+### Curved STEP prototype
+
+- Corrected smooth union/intersection operand selection and added regression tests.
+- Added experimental reconstruction of one two-sphere smooth union as two exact
+  spherical caps and a B-spline-profile surface of revolution.
+- Added adaptive reference sampling, positional and normal fit checks, measured
+  error reporting, CLI/UI controls, and an editable example.
+- Curved STEP read-back checks preserve destination files on failure. Independent
+  integration tests compare imported geometry with the field and integrated volume.
+- General blend patches remain future work. See [curved STEP](curved-step.md).
+
+### Blended mounting plate
+
+- Added a restricted perpendicular cylinder/box family with an exact quadratic
+  Bézier profile, preserved analytic faces, and separate through mounting holes.
+- Added a constraint-driven example and measured export quality reports.
+- Independent STEP tests cover field/normals/volume, dimension and constraint
+  edits, units, nesting, rejection safety, and a downstream Open Cascade cut.
+- See [blended mounting plate](boss-step.md) for supported layouts and limits.
+
+### Tilted cylinder/plane patches
+
+- Generalized the cylinder/plane blend to four exact rational biquadratic patches
+  with shared-boundary, tangency, closed-shell, and read-back checks.
+- Preserved analytic plate, cylinder, cap, and mounting-hole surfaces. Added tilt,
+  cap/edge/hole-clearance validation and a constrained 20-degree example.
+- Streamed the bundled backend through stdin to avoid Windows command-line limits.
+- See [tilted STEP](tilted-step.md) for the derivation, supported scope, and checks.
+- Verification completed: 19 Rust tests and all four STEP integration suites
+  pass. Tilted coverage includes the primitive-parent editor layout, no-hole
+  parts, seam checks, field/normals/volume agreement, and downstream CAD editing.
+  Native UI and separate CAD-application importer checks remain pending.

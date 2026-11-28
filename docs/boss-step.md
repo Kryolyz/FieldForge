@@ -1,0 +1,106 @@
+# Blended mounting plate STEP
+
+Curved STEP supports a box with a cylindrical boss, plus
+separate through mounting holes. The existing two-sphere exporter remains
+available. The default analytic STEP mode is unchanged.
+
+Tilted bosses use [four exact rational patches](tilted-step.md); this guide
+describes the perpendicular surface-of-revolution case.
+
+## Example
+
+Open `examples/blended-mount.fforge.json`. The plate is 60 × 12 × 40 mm, with a
+6 mm radius boss, a 2 mm smooth blend, and two 4 mm diameter mounting holes.
+The boss and holes have saved positioning relationships to the plate.
+
+Enable **Curved STEP (experimental)** and export, or run:
+
+```powershell
+cargo run -- --export-curved-step examples/blended-mount.fforge.json target/blended-mount.step 0.01
+```
+
+The sample exports as one valid solid with **11 faces**: seven planes, three
+cylindrical faces (boss and holes), and one curved transition. STEP read-back
+preserves the analytic faces. The curved transition uses a quadratic Bézier
+profile, not a triangular replacement or an assumed circular fillet.
+
+## Why this profile is exact
+
+Within the accepted blend region, let `y` be height above the plate, `R` the
+boss radius, `r` the distance from its axis, and `k` the blend width. The two
+distance values are `a=y` and `b=r-R`. For our polynomial smooth minimum, its
+zero contour has the parameterization
+
+```text
+r = R + k*u²
+y = k*(1-u)²       for 0 <= u <= 1
+```
+
+This is a quadratic Bézier from the cylinder seam `(R,k)` to the plate seam
+`(R+k,0)`, with control point `(R,0)`. It is tangent to the cylinder and plate
+at the respective ends. Revolving it gives the exact implicit blend for this
+restricted configuration. It is generally different from a circular CAD fillet.
+
+The exporter first checks this curve against the actual complete Rust scene
+field, including transforms and hole subtraction. Open Cascade builds the boss
+profile, revolves it, joins it to the analytic plate, and subtracts the holes.
+The Boolean join creates shared trimming boundaries with the untouched faces.
+
+The mathematical profile is exact. CAD kernel tolerances and the sampled
+read-back checks are still numerical; the report does not claim a formally
+certified global error bound. `analytic_profile=true` identifies this path;
+`profile_control_points=3` and `fit_points=0` distinguish it from fitted curves.
+
+## Accepted graph layouts
+
+- A SmoothUnion group with exactly one box and one cylinder, or a box with one
+  cylinder child under SmoothUnion.
+- Optional groups containing only that result.
+- Optional outer Difference groups whose first operand is the blended part,
+  followed by cylindrical mounting-hole cutters. Nested Difference wrappers
+  accumulate those cutters.
+- Rigid transforms may appear on parents and operands. In the perpendicular
+  case the cylinder aligns with the plate's local Y axis. Tilted bosses are
+  supported through the [rational patch path](tilted-step.md). Mounting holes
+  remain perpendicular. The boss emerges from local +Y.
+- The document is constraint-resolved before export. Existing relationships use
+  world axes: rotating a parent does not change their axes into local axes.
+
+## Scope checks
+
+The exporter reports an error rather than changing the model when:
+
+- The boss is nearly parallel to the plate, its expanded footprint reaches a
+  plate edge, or its caps are too close to the blend.
+- The cylinder's bottom is not buried inside the plate, with at least one blend
+  width of clearance from both plate faces (plus a numerical guard).
+- A hole does not pass fully through the plate, reaches its edges, overlaps
+  another hole, or touches the boss/blend footprint. Up to 16 holes are accepted.
+- Features are too small for the requested tolerance, transforms/dimensions are
+  invalid, or the scene uses another unsupported operation or primitive.
+
+These restrictions ensure the cylinder cap, box edges, and holes do not alter
+the local two-distance blend. Edge/corner blends, arbitrary cutters through the
+transition, and interacting blends remain future work.
+
+## Verification
+
+```powershell
+cargo test --offline
+target/step-venv/Scripts/python.exe tests/boss_step_roundtrip.py
+target/step-venv/Scripts/python.exe tests/curved_step_roundtrip.py
+target/step-venv/Scripts/python.exe tests/step_roundtrip.py
+```
+
+The boss suite independently checks imported surfaces against the box/cylinder
+field, checks normals and the exact volume formula, resizes the plate and boss,
+changes a constraint offset, checks units and nested rigid transforms, and
+verifies rejected exports preserve existing files. It also imports the STEP
+and performs an additional bore through the boss using Open Cascade, validating
+the resulting solid and volume. This is a kernel-level downstream operation;
+testing in a separate CAD application remains pending.
+
+For the canonical part, the measured field/read-back discrepancy is near
+floating-point precision. Rotated models also incur the project's existing
+single-precision transform storage. The requested tolerance still governs
+acceptance.

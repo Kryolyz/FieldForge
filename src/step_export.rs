@@ -1,4 +1,5 @@
 use std::ffi::OsString;
+use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -8,6 +9,51 @@ use serde_json::{json, Value};
 use crate::scene::tesselate::resources::PrimitiveType;
 use crate::scene::tesselate::shapes::BooleanOperation;
 use crate::ui::resources::{Tree, TreeNode};
+
+pub fn run_curved_project_export(mut args: impl Iterator<Item = OsString>) -> Result<(), String> {
+    let usage =
+        "usage: fieldforge --export-curved-step <project.fforge.json> <output.step> <tolerance-mm>";
+    let project = args.next().ok_or(usage)?;
+    let output = args.next().ok_or(usage)?;
+    let tolerance = args
+        .next()
+        .and_then(|v| v.to_str()?.parse::<f64>().ok())
+        .ok_or(usage)?;
+    if args.next().is_some() {
+        return Err(usage.into());
+    }
+    if std::fs::metadata(&project)
+        .map_err(|e| e.to_string())?
+        .len()
+        > 10_000_000
+    {
+        return Err("Project exceeds 10 MB".into());
+    }
+    let document = crate::editor::Document::parse(
+        &std::fs::read_to_string(&project).map_err(|e| e.to_string())?,
+    )?;
+    let report = PreparedStep::curved(
+        &document.tree,
+        document.millimetres_per_unit as f64,
+        tolerance,
+    )?
+    .write_with_report(Path::new(&output))?;
+    println!("Wrote {}", Path::new(&output).display());
+    if let Some(report) = report {
+        println!("FIELDFORGE_STEP_REPORT={report}");
+    } else {
+        println!("Exported analytically; no active blend required approximation.");
+    }
+    Ok(())
+}
+
+pub fn report_summary(report: &Value) -> String {
+    format!(
+        "Measured deviation {:.6} mm (sampled); {} faces",
+        report["measured_max_deviation_mm"].as_f64().unwrap_or(0.0),
+        report["face_count"]
+    )
+}
 
 /// Export a saved, constraint-resolved document without starting the viewport.
 pub fn run_project_export(mut args: impl Iterator<Item = OsString>) -> Result<(), String> {
@@ -87,12 +133,32 @@ impl PreparedStep {
         ))
     }
 
+    pub fn curved(
+        tree: &Tree,
+        millimetres_per_unit: f64,
+        tolerance_mm: f64,
+    ) -> Result<Self, String> {
+        if !tolerance_mm.is_finite() || tolerance_mm < 1e-5 {
+            return Err("Curved STEP tolerance must be finite and at least 0.00001 mm".into());
+        }
+        if let Ok(exact) = Self::new(tree, millimetres_per_unit) {
+            return Ok(exact);
+        }
+        if crate::boss_step::applies(tree) {
+            crate::boss_step::prepare(tree, millimetres_per_unit, tolerance_mm).map(Self)
+        } else {
+            crate::curved_step::prepare(tree, millimetres_per_unit, tolerance_mm).map(Self)
+        }
+    }
     pub fn write(self, output: &Path) -> Result<(), String> {
+        self.write_with_report(output).map(|_| ())
+    }
+    pub fn write_with_report(self, output: &Path) -> Result<Option<Value>, String> {
         write_step(&self.0, output)
     }
 }
 
-fn write_step(input: &Value, output: &Path) -> Result<(), String> {
+fn write_step(input: &Value, output: &Path) -> Result<Option<Value>, String> {
     let python = python_executable();
     let mut command = Command::new(&python);
     #[cfg(windows)]
@@ -101,16 +167,33 @@ fn write_step(input: &Value, output: &Path) -> Result<(), String> {
         use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
         command.creation_flags(CREATE_NO_WINDOW);
     }
+    let backend = format!(
+        "{}\n{}\n{}\n{}",
+        include_str!("curved_step.py"),
+        include_str!("boss_step.py"),
+        include_str!("tilted_step.py"),
+        include_str!("step_export.py")
+    );
+    // Stream bundled source separately from JSON to avoid Windows' command-line
+    // limit. The bootstrap executes only our embedded backend, never scene text.
+    let bootstrap="import sys; stream=sys.stdin; size=int(stream.buffer.readline()); source=stream.buffer.read(size); stream.reconfigure(encoding='utf-8'); sys.stdout.reconfigure(encoding='utf-8'); sys.stderr.reconfigure(encoding='utf-8'); exec(compile(source,'fieldforge_step_backend.py','exec'))";
     let mut child = command
         .arg("-c")
-        .arg(include_str!("step_export.py"))
+        .arg(bootstrap)
         .arg(output)
         .stdin(Stdio::piped())
-        .stdout(Stdio::null())
+        .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|error| format!("could not start {python:?}: {error}"))?;
-    let write = serde_json::to_writer(child.stdin.take().expect("piped stdin"), input);
+    let write = (|| -> Result<(), String> {
+        let mut stdin = child.stdin.take().expect("piped stdin");
+        writeln!(stdin, "{}", backend.len()).map_err(|e| e.to_string())?;
+        stdin
+            .write_all(backend.as_bytes())
+            .map_err(|e| e.to_string())?;
+        serde_json::to_writer(stdin, input).map_err(|e| e.to_string())
+    })();
     let result = child
         .wait_with_output()
         .map_err(|error| error.to_string())?;
@@ -122,7 +205,14 @@ fn write_step(input: &Value, output: &Path) -> Result<(), String> {
             error.trim()
         ));
     }
-    write.map_err(|error| format!("could not send scene to exporter: {error}"))
+    write.map_err(|error| format!("could not send scene to exporter: {error}"))?;
+    let stdout = String::from_utf8_lossy(&result.stdout);
+    stdout
+        .lines()
+        .rev()
+        .find_map(|line| line.strip_prefix("FIELDFORGE_STEP_REPORT="))
+        .map(|line| serde_json::from_str(line).map_err(|e| format!("Invalid export report: {e}")))
+        .transpose()
 }
 
 fn python_executable() -> OsString {

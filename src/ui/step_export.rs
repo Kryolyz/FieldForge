@@ -17,7 +17,10 @@ use crate::ui::resources::Tree;
 
 pub(super) struct StepExportPanel {
     scale: f64,
-    pending: Option<Receiver<Result<PathBuf, String>>>,
+    curved: bool,
+    tolerance_mm: f64,
+    report: Option<String>,
+    pending: Option<Receiver<Result<(PathBuf, Option<String>), String>>>,
     status: Option<Result<PathBuf, String>>,
 }
 
@@ -25,6 +28,9 @@ impl Default for StepExportPanel {
     fn default() -> Self {
         Self {
             scale: 20.0,
+            curved: false,
+            tolerance_mm: 0.01,
+            report: None,
             pending: None,
             status: None,
         }
@@ -39,7 +45,10 @@ impl StepExportPanel {
         if let Some(pending) = &self.pending {
             match pending.try_recv() {
                 Ok(result) => {
-                    self.status = Some(result);
+                    self.status = Some(result.map(|(path, report)| {
+                        self.report = report;
+                        path
+                    }));
                     self.pending = None;
                 }
                 Err(TryRecvError::Disconnected) => {
@@ -52,8 +61,17 @@ impl StepExportPanel {
 
         let requested = ui
             .add_enabled_ui(self.pending.is_none(), |ui| {
+                ui.checkbox(&mut self.curved, "Curved STEP (experimental)")
+                    .on_hover_text("Supports a two-sphere blend or a transverse cylinder/plate blend with separate mounting holes. Other supported shapes export analytically.");
+                if self.curved {
+                    ui.horizontal(|ui| {
+                        ui.label("Tolerance");
+                        ui.add(egui::DragValue::new(&mut self.tolerance_mm)
+                            .range(0.00001..=1.0).speed(0.001).suffix(" mm"));
+                    });
+                }
                 ui.button("Export STEP…")
-                    .on_hover_text("Save exact CAD solids as STEP AP242. Supports all primitives and ordinary Booleans. SDF smooth blends are not yet supported.")
+                    .on_hover_text("Save CAD solids as STEP AP242. Curved mode supports a two-sphere blend or a supported mounting plate; other SDF blends remain unsupported.")
                     .clicked()
             })
             .inner;
@@ -68,6 +86,9 @@ impl StepExportPanel {
                     let file = path.file_name().unwrap_or(path.as_os_str());
                     ui.label(format!("Saved {}", file.to_string_lossy()))
                         .on_hover_text(path.display().to_string());
+                    if let Some(report) = &self.report {
+                        ui.small(report);
+                    }
                 }
                 Err(error) => {
                     ui.colored_label(ui.visuals().error_fg_color, error);
@@ -83,7 +104,12 @@ impl StepExportPanel {
         window: Option<&RawHandleWrapper>,
         event_loop: &EventLoopProxy<WakeUp>,
     ) {
-        let prepared = match PreparedStep::new(tree, self.scale) {
+        self.report = None;
+        let prepared = match if self.curved {
+            PreparedStep::curved(tree, self.scale, self.tolerance_mm)
+        } else {
+            PreparedStep::new(tree, self.scale)
+        } {
             Ok(prepared) => prepared,
             Err(error) => {
                 self.status = Some(Err(error));
@@ -104,7 +130,12 @@ impl StepExportPanel {
         match std::thread::Builder::new()
             .name("step-export".into())
             .spawn(move || {
-                let result = prepared.write(&path).map(|()| path);
+                let result = prepared.write_with_report(&path).map(|report| {
+                    (
+                        path,
+                        report.as_ref().map(crate::step_export::report_summary),
+                    )
+                });
                 let _ = sender.send(result);
                 let _ = event_loop.send_event(WakeUp);
             }) {

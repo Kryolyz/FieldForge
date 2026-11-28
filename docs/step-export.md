@@ -82,11 +82,14 @@ back to `python` on PATH.
 
 ## Current limits
 
-SDF smooth unions, intersections, and subtractions with an active blend are
-rejected explicitly. Setting the blend radius to zero makes them ordinary
+The default analytic path rejects SDF smooth unions, intersections, and
+subtractions with an active blend explicitly. An opt-in [curved STEP prototype](curved-step.md)
+supports one smooth union of two spheres or a [blended mounting plate](boss-step.md),
+with measured error reporting and
+STEP read-back checks. Setting the blend radius to zero makes them ordinary
 Booleans; a single-operand smooth operation has no blend to export.
 
-There is no arbitrary SDF-to-spline reconstruction, CAD fillet operation, or
+There is no general arbitrary SDF-to-spline reconstruction, CAD fillet operation, or
 parametric feature-history transfer in this milestone. The imported STEP contains
 CAD solids and surfaces; FieldForge's editable relationships stay in the project
 file. CAD kernel failures remain possible for degenerate or near-coincident

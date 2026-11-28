@@ -49,6 +49,10 @@ def scaled_dimension(value, scale, label):
 
 def primitive_shape(primitive, scale):
     kind = primitive["kind"]
+    if kind == "curved_spheres":
+        return build_curved_spheres(primitive)
+    if kind == "curved_boss":
+        return build_curved_boss(primitive)
     if kind == "sphere":
         return BRepPrimAPI_MakeSphere(scaled_dimension(primitive["radius"], scale, "radius")).Shape()
     if kind in ("cuboid", "wedge"):
@@ -215,12 +219,23 @@ def write_step(scene, destination):
         actual_count, actual_volume = validate_solid(reader.OneShape(), "STEP read-back")
         if actual_count != expected_count or not isclose(actual_volume, expected_volume, rel_tol=1e-7, abs_tol=1e-18):
             raise ValueError("STEP read-back changed the solid count or volume")
+        primitive = scene["root"]["primitive"]
+        report = None
+        if primitive and primitive["kind"] == "curved_spheres":
+            report = validate_curved_readback(reader.OneShape(), primitive)
+        elif primitive and primitive["kind"] == "curved_boss":
+            report = validate_boss_readback(reader.OneShape(), primitive)
+        if report is not None:
+            report["model_name"] = scene["root"]["name"]
         # A failed construction, write, or read-back leaves the destination intact.
         os.replace(temporary, destination)
+        return report
 
 
 if __name__ == "__main__":
     try:
-        write_step(json.load(sys.stdin), Path(sys.argv[1]).resolve())
+        report = write_step(json.load(sys.stdin), Path(sys.argv[1]).resolve())
+        if report is not None:
+            print("FIELDFORGE_STEP_REPORT=" + json.dumps(report))
     except Exception as error:
         sys.exit(str(error))
