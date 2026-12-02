@@ -34,6 +34,8 @@ def field(node,p):
     for v in values[1:]:
         if op=='Difference':result=max(result,-v)
         elif op=='Intersection':result=max(result,v)
+        elif op=='SmoothDifference':
+            k=node['blend_radius'];result=max(result,-v)+max(k-abs(result+v),0)**2/(4*k)
         elif op=='ExclusiveOr':result=min(max(result,-v),max(v,-result))
         elif op=='SmoothUnion':
             k=node['blend_radius'];result=min(result,v)-max(k-abs(result-v),0)**2/(4*k)

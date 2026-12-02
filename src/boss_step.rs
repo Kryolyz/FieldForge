@@ -31,7 +31,7 @@ pub fn applies(tree: &Tree) -> bool {
     }
     walk(&tree.root)
 }
-fn rigid(n: &TreeNode) -> Result<na::Isometry3<f64>, String> {
+pub(crate) fn rigid(n: &TreeNode) -> Result<na::Isometry3<f64>, String> {
     let t = n.transform;
     let q = t.rotation.as_dquat();
     if !t.translation.is_finite()
@@ -40,7 +40,7 @@ fn rigid(n: &TreeNode) -> Result<na::Isometry3<f64>, String> {
         || t.scale != bevy::prelude::Vec3::ONE
     {
         return Err(format!(
-            "node {:?}: boss STEP requires a valid rigid transform",
+            "node {:?}: curved STEP requires a valid rigid transform",
             n.name
         ));
     }
@@ -117,7 +117,7 @@ fn extract(n: &TreeNode, parent: na::Isometry3<f64>) -> Result<Option<Geometry>,
     }
     Err(format!("node {:?}: expected one box/cylinder smooth union, optionally followed by mounting-hole subtraction",n.name))
 }
-fn positive(v: f64, label: &str) -> Result<f64, String> {
+pub(crate) fn positive(v: f64, label: &str) -> Result<f64, String> {
     if !v.is_finite() || v <= 1e-6 {
         Err(format!(
             "{label} must be finite and greater than 0.000001 mm"

@@ -24,7 +24,8 @@ the final GPU surface shows the actual cuts.
 
 - Hard union, difference, intersection, and XOR, evaluated in graph order.
 - Analytic primitives and any number of supported two-sphere or cylinder/plane
-  smooth-union subtrees, within construction/validation budgets.
+  smooth-union subtrees, and [rounded through-hole smooth-subtraction](rounded-hole-step.md)
+  subtrees, within construction/validation budgets.
 - Rigid nested transforms, explicit units, ignored children, empty groups, and
   single-operand wrappers that do not introduce a new blend.
 - Outer cutters can intersect curved transitions and need not be through holes.

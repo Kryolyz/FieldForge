@@ -87,8 +87,9 @@ guarantees for other models.
 - This sphere reconstruction path handles one active smooth union of exactly two
   spheres. The separate [boss/plate path](boss-step.md) supports that specific
   cylinder/box family. Other
-  primitive combinations, smooth intersection/subtraction, and nested active
-  blends remain unsupported. Additional hard Boolean operands are supported
+  primitive combinations, general smooth intersection/subtraction, and nested
+  active blends remain unsupported. The separate [rounded-hole family](rounded-hole-step.md)
+  supports perpendicular plate/cylinder smooth subtraction. Additional hard Boolean operands are supported
   through [composition](composed-step.md).
 - Arbitrary sphere-center directions, parent rotations/translations, differing
   radii, unit scaling, and previously resolved constraints are supported.

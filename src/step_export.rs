@@ -80,7 +80,7 @@ pub fn blend_guides(
         );
         let world = parent.mul_transform(local);
         let p = &node["primitive"];
-        if p["kind"] == "curved_boss" {
+        if p["kind"] == "curved_boss" || p["kind"] == "curved_rounded_hole" {
             for ring in p["preview_rings_mm"].as_array().unwrap() {
                 guides.push(
                     ring.as_array()
@@ -90,7 +90,9 @@ pub fn blend_guides(
                         .collect(),
                 );
             }
-            labels.push(if p["tilted"] == true {
+            labels.push(if p["kind"] == "curved_rounded_hole" {
+                "Exact quadratic rounded rims"
+            } else if p["tilted"] == true {
                 "Exact rational blend patches"
             } else {
                 "Exact Bézier blend"
@@ -274,7 +276,9 @@ pub(crate) fn prepare_curved_family(
     scale: f64,
     tolerance: f64,
 ) -> Result<Value, String> {
-    if crate::boss_step::applies(tree) {
+    if crate::rounded_hole_step::applies(tree) {
+        crate::rounded_hole_step::prepare(tree, scale, tolerance)
+    } else if crate::boss_step::applies(tree) {
         crate::boss_step::prepare(tree, scale, tolerance)
     } else {
         crate::curved_step::prepare(tree, scale, tolerance)
@@ -291,10 +295,11 @@ pub(crate) fn write_step(input: &Value, output: &Path) -> Result<Option<Value>, 
         command.creation_flags(CREATE_NO_WINDOW);
     }
     let backend = format!(
-        "{}\n{}\n{}\n{}\n{}",
+        "{}\n{}\n{}\n{}\n{}\n{}",
         include_str!("curved_step.py"),
         include_str!("boss_step.py"),
         include_str!("tilted_step.py"),
+        include_str!("rounded_hole_step.py"),
         include_str!("composed_step.py"),
         include_str!("step_export.py")
     );

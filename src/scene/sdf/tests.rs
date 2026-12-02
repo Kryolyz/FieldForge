@@ -37,6 +37,7 @@ fn fixtures() -> Vec<Tree> {
     for text in [
         include_str!("../../../examples/tilted-mount.fforge.json"),
         include_str!("../../../examples/blended-spheres.fforge.json"),
+        include_str!("../../../examples/rounded-hole.fforge.json"),
     ] {
         fixtures.push(Document::parse(text).unwrap().tree);
     }

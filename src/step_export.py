@@ -53,6 +53,8 @@ def primitive_shape(primitive, scale):
         return build_curved_spheres(primitive)
     if kind == "curved_boss":
         return build_curved_boss(primitive)
+    if kind == "curved_rounded_hole":
+        return build_rounded_hole(primitive)
     if kind == "sphere":
         return BRepPrimAPI_MakeSphere(scaled_dimension(primitive["radius"], scale, "radius")).Shape()
     if kind in ("cuboid", "wedge"):
@@ -169,6 +171,7 @@ def build_shape(node, scale):
             result = primitive_shape(primitive, scale)
             if primitive['kind']=='curved_spheres': validate_curved_readback(result,primitive)
             elif primitive['kind']=='curved_boss': validate_boss_readback(result,primitive)
+            elif primitive['kind']=='curved_rounded_hole': validate_rounded_hole_readback(result,primitive)
             validate_solid(result, "primitive")
         except Exception as error:
             raise ValueError(f"node {node['name']!r}: {error}") from error
@@ -231,6 +234,8 @@ def write_step(scene, destination):
             report = validate_curved_readback(reader.OneShape(), primitive)
         elif primitive and primitive["kind"] == "curved_boss":
             report = validate_boss_readback(reader.OneShape(), primitive)
+        elif primitive and primitive["kind"] == "curved_rounded_hole":
+            report = validate_rounded_hole_readback(reader.OneShape(), primitive)
         if report is not None:
             report["model_name"] = scene["root"]["name"]
         # A failed construction, write, or read-back leaves the destination intact.

@@ -1,0 +1,154 @@
+{
+  "version": 1,
+  "tree": {
+    "root": {
+      "id": 6,
+      "name": "Rounded through-hole",
+      "primitive_type": "None",
+      "children": [
+        {
+          "id": 1,
+          "name": "Plate",
+          "primitive_type": "Cuboid",
+          "children": [],
+          "collapsed": false,
+          "transform": [
+            [
+              0,
+              6,
+              0
+            ],
+            [
+              0,
+              0,
+              0,
+              1
+            ]
+          ],
+          "dimensions": {
+            "size": [
+              60,
+              12,
+              40
+            ],
+            "sphere_radius": 1,
+            "cylinder_radius": 1,
+            "cylinder_height": 2
+          },
+          "operation": "Union",
+          "blend_radius": 0.5
+        },
+        {
+          "id": 4,
+          "name": "Rounded-hole cutter",
+          "primitive_type": "Cylinder",
+          "children": [],
+          "collapsed": false,
+          "transform": [
+            [
+              0,
+              6,
+              0
+            ],
+            [
+              0,
+              0,
+              0,
+              1
+            ]
+          ],
+          "dimensions": {
+            "size": [
+              1,
+              1,
+              1
+            ],
+            "sphere_radius": 2,
+            "cylinder_radius": 6,
+            "cylinder_height": 24
+          },
+          "operation": "Union",
+          "blend_radius": 0.5
+        }
+      ],
+      "collapsed": false,
+      "transform": [
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          1
+        ]
+      ],
+      "dimensions": {
+        "size": [
+          1,
+          1,
+          1
+        ],
+        "sphere_radius": 1,
+        "cylinder_radius": 1,
+        "cylinder_height": 2
+      },
+      "operation": "SmoothDifference",
+      "blend_radius": 2
+    }
+  },
+  "relations": [
+    {
+      "object": 4,
+      "reference": 1,
+      "kind": {
+        "Position": {
+          "frame": "Reference",
+          "axis": 0,
+          "own": "Center",
+          "target": "Center",
+          "offset": 0
+        }
+      }
+    },
+    {
+      "object": 4,
+      "reference": 1,
+      "kind": {
+        "Position": {
+          "frame": "Reference",
+          "axis": 1,
+          "own": "Center",
+          "target": "Center",
+          "offset": 0
+        }
+      }
+    },
+    {
+      "object": 4,
+      "reference": 1,
+      "kind": {
+        "Position": {
+          "frame": "Reference",
+          "axis": 2,
+          "own": "Center",
+          "target": "Center",
+          "offset": 0
+        }
+      }
+    },
+    {
+      "object": 4,
+      "reference": 1,
+      "kind": "Orientation"
+    }
+  ],
+  "grid": {
+    "enabled": true,
+    "automatic": true,
+    "step": 0.5
+  },
+  "millimetres_per_unit": 1
+}

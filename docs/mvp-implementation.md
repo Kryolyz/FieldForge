@@ -178,3 +178,15 @@ Implementation and verification results will be recorded here as work lands.
   source-boundary distances and imported surface position/normal probes checked
   by the authoritative Rust field. Replace the destination only after all checks.
 - See [composed curved STEP](composed-step.md) for scope, numerical limits, and tests.
+
+### Rounded through-hole smooth subtraction
+
+- Added the perpendicular box-minus-cylinder SmoothDifference family with two
+  exact quadratic meridians, preserved plate planes and straight cylindrical bore.
+- Added a constrained example and ten construction-guide rings covering both rims.
+- Integrated the new family into hard Boolean composition, so outer cuts can
+  trim the rounded rims. The existing GPU field and blend law are unchanged.
+- Validate against the Rust field, exact profile tangents, closed-solid topology,
+  STEP read-back, and an independent exact removed-volume integral.
+- Blind recesses, tilted cutters, overlapping rims, and edge-reaching transitions
+  are rejected. See [rounded holes](rounded-hole-step.md) for derivation and checks.

@@ -6,6 +6,7 @@ mod boss_step;
 mod composed_step;
 mod curved_step;
 mod editor;
+mod rounded_hole_step;
 mod scene;
 mod step_export;
 mod ui;

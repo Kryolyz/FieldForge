@@ -127,3 +127,11 @@ See [composed curved STEP](composed-step.md) and open
 `examples/composed-mount.fforge.json` for a bore crossing the tilted transition.
 Smooth operations between already-blended bodies and general surface fitting
 remain future work. The original polynomial blend law is unchanged.
+
+## First smooth-subtraction family
+
+Perpendicular plate/cylinder SmoothDifference now exports a through-hole with
+both rims rounded by the existing polynomial blend law. Each rim is an exact
+quadratic surface of revolution and works as a composed CAD subtree. See
+[rounded holes](rounded-hole-step.md). Tilted subtraction, blind recesses, and
+general interacting blends remain future milestones.
