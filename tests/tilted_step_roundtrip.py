@@ -115,12 +115,15 @@ if __name__=='__main__':
         for degrees in (.5,5,-25,40):
             q=(0,0,-sin(degrees*pi/360),cos(degrees*pi/360))
             variant=deepcopy(model);variant['tree']['root']['children'][0]['children'][1]['transform'][1]=q
+            next(r for r in variant['relations'] if isinstance(r['kind'],dict) and 'RelativeOrientation' in r['kind'])['kind']['RelativeOrientation']['offset']=q
             shape=run(executable,folder,variant,f'tilt_{degrees}');check_model(shape,q)
         q=qmul(default_q,(1,0,0,0))
         variant=deepcopy(model);variant['tree']['root']['children'][0]['children'][1]['transform'][1]=q
+        next(r for r in variant['relations'] if isinstance(r['kind'],dict) and 'RelativeOrientation' in r['kind'])['kind']['RelativeOrientation']['offset']=q
         shape=run(executable,folder,variant,'reversed_axis');check_model(shape,q)
         q=qmul((0,sin(.35),0,cos(.35)),default_q)
         variant=deepcopy(model);variant['tree']['root']['children'][0]['children'][1]['transform'][1]=q
+        next(r for r in variant['relations'] if isinstance(r['kind'],dict) and 'RelativeOrientation' in r['kind'])['kind']['RelativeOrientation']['offset']=q
         shape=run(executable,folder,variant,'compound_tilt');check_model(shape,q)
         variant=deepcopy(model);variant['millimetres_per_unit']=2.5
         shape=run(executable,folder,variant,'units');check_model(shape,default_q,scale=2.5)
@@ -136,8 +139,17 @@ if __name__=='__main__':
         shape=run(executable,folder,variant,'no_holes');check_model(shape,default_q,holes=False)
         variant=deepcopy(model);parent_q=(sin(.2),0,0,cos(.2));parent_position=(10,-3,5)
         variant['tree']['root']=node(children=[variant['tree']['root']],position=parent_position,rotation=parent_q)
-        variant['tree']['root']['id']=10000;variant['relations']=[]
+        variant['tree']['root']['id']=10000
         shape=run(executable,folder,variant,'nested');check_model(shape,default_q,parent_q=parent_q,parent_position=parent_position)
+        # Rotate/translate only the plate; sibling operands follow its frame.
+        variant=deepcopy(model);parent_q=(sin(.2),0,0,cos(.2));parent_position=(10,-3,5)
+        plate=variant['tree']['root']['children'][0]['children'][0]
+        plate['transform'][1]=parent_q
+        rotated=rotate(parent_q,(0,10,0))
+        plate['transform'][0]=[rotated[i]+parent_position[i] for i in range(3)]
+        shape=run(executable,folder,variant,'plate_reference_constraints')
+        check_model(shape,default_q,parent_q=parent_q,parent_position=parent_position)
+
         variant=deepcopy(model);variant['tree']['root']['name']='Träger mit schrägem Anschluss'
         run(executable,folder,variant,'unicode',tolerance=.00001)
         for name,change,message in [

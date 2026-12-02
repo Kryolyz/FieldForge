@@ -87,8 +87,10 @@ imported result against a separately written field formula and volume expression
   blend envelope and the projected full boss axis, as well as the plate edges
   and other holes.
 - Rigid parent transforms, unit conversion, dimension changes, and resolved
-  world-axis position relationships are supported. A parent rotation does not
-  reinterpret existing world-axis constraints as local-axis constraints.
+  world-axis and reference-axis position relationships are supported. The tilted
+  example attaches its boss and hole cutters to the plate frame and preserves
+  the boss tilt with a relative orientation relationship. Older world-axis
+  relationships retain their original meaning. See [reference frames](reference-frames.md).
 - Arbitrary support surfaces, blends reaching box corners/edges, interacting
   blends, and cuts through the transition remain unsupported.
 

@@ -205,7 +205,8 @@
           "axis": 0,
           "own": "Center",
           "target": "Center",
-          "offset": 0
+          "offset": 0,
+          "frame": "Reference"
         }
       }
     },
@@ -217,7 +218,8 @@
           "axis": 1,
           "own": "Center",
           "target": "Max",
-          "offset": 1
+          "offset": 1,
+          "frame": "Reference"
         }
       }
     },
@@ -229,7 +231,8 @@
           "axis": 2,
           "own": "Center",
           "target": "Center",
-          "offset": 0
+          "offset": 0,
+          "frame": "Reference"
         }
       }
     },
@@ -241,7 +244,8 @@
           "axis": 0,
           "own": "Center",
           "target": "Center",
-          "offset": -28
+          "offset": -28,
+          "frame": "Reference"
         }
       }
     },
@@ -253,7 +257,8 @@
           "axis": 1,
           "own": "Center",
           "target": "Center",
-          "offset": 0
+          "offset": 0,
+          "frame": "Reference"
         }
       }
     },
@@ -265,7 +270,8 @@
           "axis": 2,
           "own": "Center",
           "target": "Center",
-          "offset": 0
+          "offset": 0,
+          "frame": "Reference"
         }
       }
     },
@@ -277,7 +283,8 @@
           "axis": 0,
           "own": "Center",
           "target": "Center",
-          "offset": 28
+          "offset": 28,
+          "frame": "Reference"
         }
       }
     },
@@ -289,7 +296,8 @@
           "axis": 1,
           "own": "Center",
           "target": "Center",
-          "offset": 0
+          "offset": 0,
+          "frame": "Reference"
         }
       }
     },
@@ -301,9 +309,34 @@
           "axis": 2,
           "own": "Center",
           "target": "Center",
-          "offset": 0
+          "offset": 0,
+          "frame": "Reference"
         }
       }
+    },
+    {
+      "object": 2,
+      "reference": 1,
+      "kind": {
+        "RelativeOrientation": {
+          "offset": [
+            0,
+            0,
+            -0.17364817766693033,
+            0.984807753012208
+          ]
+        }
+      }
+    },
+    {
+      "object": 4,
+      "reference": 1,
+      "kind": "Orientation"
+    },
+    {
+      "object": 5,
+      "reference": 1,
+      "kind": "Orientation"
     }
   ],
   "grid": {

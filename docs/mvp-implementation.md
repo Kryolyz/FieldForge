@@ -12,10 +12,10 @@ shape without calculating coordinates by hand. Preserve existing Boolean tools.
 - Selection is shared by the object tree, inspector, and viewport. Editable
   operand outlines remain available independently of the combined result.
 - Dimensions belong to primitives, not arbitrary nonuniform transform scales.
-- Position relationships use world-axis coordinates and semantic anchors
-  (center and primitive bounds planes). Boolean nesting is independent of the
-  relationship graph. Rotated bounds references are labelled as world bounds;
-  arbitrary tilted-face mating is outside this MVP.
+- Position relationships support world or reference axes and semantic anchors
+  (origin and primitive bounds planes). Boolean nesting is independent of the
+  relationship graph. Relative orientation can preserve an attachment's tilt.
+  Arbitrary face-to-face mating remains outside this MVP.
 - A relation drives one translation axis, or an object's orientation. Other
   degrees of freedom remain editable. Each driven component has one owner.
   Dependencies are directional and acyclic, including transform parenting.
@@ -138,3 +138,17 @@ Implementation and verification results will be recorded here as work lands.
   pass. Tilted coverage includes the primitive-parent editor layout, no-hole
   parts, seam checks, field/normals/volume agreement, and downstream CAD editing.
   Native UI and separate CAD-application importer checks remain pending.
+
+### Reference-relative placement
+
+- Added World/Reference position frames, primitive bounds projected onto those
+  axes, and relative orientation offsets. Existing version-1 files retain their
+  world-axis semantics and exact-match orientation relationships.
+- Added reference-frame move/rotate handles, frame indicators, and offset-label
+  dragging. Keyboard X/Y/Z and plane snapping use the same frozen drag frame.
+- The tilted example now keeps boss and cutters attached when only the plate
+  rotates/translates; the boss retains its 20-degree relative tilt.
+- Mixed-frame directions solve together; dependent directions and cycles fail
+  without partially applying transforms. Undo, cancel snapshots, and project
+  serialization include the new relationship data.
+- See [reference frames](reference-frames.md) for controls and acceptance checks.

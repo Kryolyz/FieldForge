@@ -1,4 +1,4 @@
-use crate::editor::{self, Anchor, Document, Editor, Relation, RelationKind};
+use crate::editor::{self, Anchor, ConstraintFrame, Document, Editor, Relation, RelationKind};
 use crate::scene::inputs::components::{Main3DCameraMarker, OrbitCamera};
 use crate::scene::tesselate::{
     resources::PrimitiveType, shapes::BooleanOperation, RegenerateSceneEvent,
@@ -196,7 +196,7 @@ fn inspector(ui: &mut egui::Ui, tree: &mut Tree, e: &mut Editor) {
     let locked = e
         .relations
         .iter()
-        .any(|r| r.object == id && matches!(r.kind, RelationKind::Orientation));
+        .any(|r| r.object == id && r.kind.is_orientation());
     let (x, y, z) = world.rotation.to_euler(EulerRot::XYZ);
     let mut angles = [x.to_degrees(), y.to_degrees(), z.to_degrees()];
     let mut changed = false;
@@ -257,9 +257,11 @@ fn inspector(ui: &mut egui::Ui, tree: &mut Tree, e: &mut Editor) {
                     own,
                     target,
                     offset,
+                    frame,
                 } => {
                     ui.small(format!(
-                        "{}: {} to {}",
+                        "{} / {}: {} to {}",
+                        frame.label(),
                         ["X", "Y", "Z"][*axis],
                         own.label(),
                         target.label()
@@ -268,6 +270,31 @@ fn inspector(ui: &mut egui::Ui, tree: &mut Tree, e: &mut Editor) {
                 }
                 RelationKind::Orientation => {
                     ui.small("Match orientation");
+                }
+                RelationKind::RelativeOrientation { offset } => {
+                    ui.small("Rotation relative to reference");
+                    let (x, y, z) = Quat::from_array(*offset)
+                        .normalize()
+                        .to_euler(EulerRot::XYZ);
+                    let mut angles = [x.to_degrees(), y.to_degrees(), z.to_degrees()];
+                    let mut changed = false;
+                    for (i, value) in angles.iter_mut().enumerate() {
+                        ui.horizontal(|ui| {
+                            ui.label(["X", "Y", "Z"][i]);
+                            changed |= ui
+                                .add(egui::DragValue::new(value).speed(0.5).suffix(" deg"))
+                                .changed();
+                        });
+                    }
+                    if changed && angles.iter().all(|v| v.is_finite()) {
+                        *offset = Quat::from_euler(
+                            EulerRot::XYZ,
+                            angles[0].to_radians(),
+                            angles[1].to_radians(),
+                            angles[2].to_radians(),
+                        )
+                        .to_array();
+                    }
                 }
             }
         });
@@ -282,20 +309,27 @@ fn inspector(ui: &mut egui::Ui, tree: &mut Tree, e: &mut Editor) {
    for other in tree.root.ids().into_iter().filter(|other|*other!=id) {ui.selectable_value(&mut e.relation_reference,Some(other),&tree.root.find(other).unwrap().name);}
   });
   if ui.selectable_label(e.reference_pick,"Pick reference in 3D view").clicked() {e.reference_pick=!e.reference_pick;}
+  ui.horizontal(|ui| { ui.selectable_value(&mut e.relation_frame,ConstraintFrame::World,"World axes"); ui.selectable_value(&mut e.relation_frame,ConstraintFrame::Reference,"Reference axes"); });
   ui.horizontal(|ui| {for i in 0..3 {ui.selectable_value(&mut e.relation_axis,i,["X","Y","Z"][i]);}});
-  anchor_combo(ui,"Object",&mut e.relation_own);anchor_combo(ui,"Reference",&mut e.relation_target);ui.small("Min/max use world-aligned bounds.");number(ui,"Gap / offset",&mut e.relation_offset,false,units);
+  anchor_combo(ui,"Object",&mut e.relation_own);anchor_combo(ui,"Reference",&mut e.relation_target);ui.small("Min/max are primitive bounds projected onto the chosen axes. Reference Y max selects a box top plane.");number(ui,"Gap / offset",&mut e.relation_offset,false,units);
   ui.horizontal(|ui| {
    if ui.button("Preview").clicked() {
     let mut preview=tree.clone();let mut rs=e.relations.clone();rs.retain(|r|!(r.object==id && matches!(r.kind,RelationKind::Position {axis,..} if axis==e.relation_axis)));
-    rs.push(Relation {object:id,reference:e.relation_reference,kind:RelationKind::Position {axis:e.relation_axis,own:e.relation_own,target:e.relation_target,offset:e.relation_offset}});
+    rs.push(Relation {object:id,reference:e.relation_reference,kind:RelationKind::Position {frame:e.relation_frame,axis:e.relation_axis,own:e.relation_own,target:e.relation_target,offset:e.relation_offset}});
     e.status=match editor::resolve(&mut preview,&rs) {Ok(())=>{let p=preview.root.world_transform(id).unwrap().translation*units;format!("Preview: X {:.3}, Y {:.3}, Z {:.3} mm",p.x,p.y,p.z)},Err(err)=>err};
    }
    if ui.button("Apply position").clicked() {
-    let relation=Relation {object:id,reference:e.relation_reference,kind:RelationKind::Position {axis:e.relation_axis,own:e.relation_own,target:e.relation_target,offset:e.relation_offset}};
+    let relation=Relation {object:id,reference:e.relation_reference,kind:RelationKind::Position {frame:e.relation_frame,axis:e.relation_axis,own:e.relation_own,target:e.relation_target,offset:e.relation_offset}};
     e.status=match e.add_relation(tree,relation) {Ok(())=>"Position relationship applied".into(),Err(err)=>err};
    }
   });
   if ui.button("Match orientation").clicked() {let r=Relation {object:id,reference:e.relation_reference,kind:RelationKind::Orientation};e.status=match e.add_relation(tree,r) {Ok(())=>"Orientation relationship applied".into(),Err(err)=>err};}
+  if ui.button("Follow orientation, keep current tilt").clicked() {
+    let reference=e.relation_reference.and_then(|id|tree.root.world_transform(id)).map(|t|t.rotation).unwrap_or(Quat::IDENTITY);
+    let offset=(reference.inverse()*tree.root.world_transform(id).unwrap().rotation).to_array();
+    let r=Relation {object:id,reference:e.relation_reference,kind:RelationKind::RelativeOrientation {offset}};
+    e.status=match e.add_relation(tree,r) {Ok(())=>"Relative orientation applied; edit tilt above".into(),Err(err)=>err};
+  }
  });
     ui.separator();
     ui.horizontal(|ui| {
@@ -423,6 +457,7 @@ fn editor_ui(
                 ui.selectable_value(&mut state.tool, viewport::Tool::Move, "Move - G");
                 ui.selectable_value(&mut state.tool, viewport::Tool::Rotate, "Rotate - R");
                 ui.selectable_value(&mut state.tool, viewport::Tool::Size, "Dimensions");
+                ui.checkbox(&mut state.reference_axes, "Reference handles").on_hover_text("Move and rotate along the selected object's first reference-axis relationship. X/Y/Z use these axes too.");
                 ui.separator();
                 ui.toggle_value(&mut e.grid.enabled, "Snap");
                 ui.checkbox(&mut e.grid.automatic, "Auto grid");

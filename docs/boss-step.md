@@ -63,8 +63,8 @@ certified global error bound. `analytic_profile=true` identifies this path;
   case the cylinder aligns with the plate's local Y axis. Tilted bosses are
   supported through the [rational patch path](tilted-step.md). Mounting holes
   remain perpendicular. The boss emerges from local +Y.
-- The document is constraint-resolved before export. Existing relationships use
-  world axes: rotating a parent does not change their axes into local axes.
+- The document is constraint-resolved before export. Relationships can use world
+  or reference axes; older world-axis relationships retain their original meaning.
 
 ## Scope checks
 

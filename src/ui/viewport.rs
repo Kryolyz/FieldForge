@@ -27,10 +27,12 @@ struct Drag {
     keyboard: bool,
     step: f32,
     numeric: String,
+    basis: Quat,
 }
 #[derive(Resource, Default)]
 pub struct ViewportState {
     pub tool: Tool,
+    pub reference_axes: bool,
     pub show_blend_regions: bool,
     pub preview_signature: String,
     pub blend_guides: Vec<Vec<Vec3>>,
@@ -330,6 +332,58 @@ pub fn show(
         );
     }
     let mut handle: Option<(usize, Option<usize>)> = None;
+    let reference = e.selected.and_then(|id| {
+        e.relations.iter().find(|r| {
+            r.object == id
+                && matches!(
+                    r.kind,
+                    RelationKind::Position {
+                        frame: editor::ConstraintFrame::Reference,
+                        ..
+                    }
+                )
+        })
+    });
+    let basis = if state.reference_axes {
+        reference
+            .map(|r| {
+                editor::relation_basis(&tree.root, r.reference, editor::ConstraintFrame::Reference)
+            })
+            .unwrap_or(Quat::IDENTITY)
+    } else {
+        Quat::IDENTITY
+    };
+    let mut handle_basis = basis;
+    if state.reference_axes {
+        let name = reference
+            .and_then(|r| r.reference)
+            .and_then(|id| tree.root.find(id))
+            .map(|n| n.name.as_str())
+            .unwrap_or("World");
+        painter.text(
+            rect.left_top() + egui::vec2(14., 14.),
+            egui::Align2::LEFT_TOP,
+            format!("Handle axes: {name}"),
+            egui::FontId::proportional(13.),
+            Color32::WHITE,
+        );
+        if let Some(origin) = reference
+            .and_then(|r| r.reference)
+            .and_then(|id| tree.root.world_transform(id))
+            .map(|t| t.translation)
+        {
+            for i in 0..3 {
+                world_line(
+                    &painter,
+                    &view,
+                    origin,
+                    origin + basis * axis(i) * wpp * 35.,
+                    COLORS[i],
+                    1.5,
+                );
+            }
+        }
+    }
     if let (Some(id), Some(t)) = (e.selected, selected) {
         let length = wpp * 82.;
         if let Some(center) = view.project(t.translation) {
@@ -338,7 +392,7 @@ pub fn show(
                 let color = COLORS[i];
                 match state.tool {
                     Tool::Move => {
-                        if let Some(end) = view.project(t.translation + axis(i) * length) {
+                        if let Some(end) = view.project(t.translation + basis * axis(i) * length) {
                             painter.arrow(center, end - center, Stroke::new(3., color));
                             if line_distance(pointer, center + (end - center) * 0.2, end) < 8. {
                                 handle = Some((i, None));
@@ -351,8 +405,8 @@ pub fn show(
                                 color,
                             );
                         }
-                        let a = axis((i + 1) % 3) * length * 0.3;
-                        let b = axis((i + 2) % 3) * length * 0.3;
+                        let a = basis * axis((i + 1) % 3) * length * 0.3;
+                        let b = basis * axis((i + 2) % 3) * length * 0.3;
                         let points = [t.translation + a, t.translation + a + b, t.translation + b];
                         if let Some(p) = view.project(t.translation + (a + b) * 0.75) {
                             let r = egui::Rect::from_center_size(p, egui::vec2(14., 14.));
@@ -370,8 +424,8 @@ pub fn show(
                         for j in 0..=64 {
                             let angle = j as f32 / 64. * std::f32::consts::TAU;
                             let p = t.translation
-                                + (axis((i + 1) % 3) * angle.cos()
-                                    + axis((i + 2) % 3) * angle.sin())
+                                + (basis * axis((i + 1) % 3) * angle.cos()
+                                    + basis * axis((i + 2) % 3) * angle.sin())
                                     * length
                                     * 0.8;
                             let next = view.project(p);
@@ -421,16 +475,21 @@ pub fn show(
                 own,
                 target,
                 offset,
+                frame,
             } = r.kind
             {
-                let mut a = t.translation;
-                a[i] = editor::anchor(&tree.root, Some(id), i, own);
+                let relation_basis = editor::relation_basis(&tree.root, r.reference, frame);
+                let mut a = relation_basis.inverse() * t.translation;
+                a[i] = editor::anchor_in_basis(&tree.root, Some(id), i, own, relation_basis);
                 let mut b = a;
-                b[i] = editor::anchor(&tree.root, r.reference, i, target);
+                b[i] = editor::anchor_in_basis(&tree.root, r.reference, i, target, relation_basis);
+                let a = relation_basis * a;
+                let b = relation_basis * b;
                 world_line(&painter, &view, a, b, COLORS[i], 1.5);
                 if let Some(p) = view.project((a + b) / 2.) {
                     let text = format!(
-                        "{} {:+.3} mm",
+                        "{} {} {:+.3} mm",
+                        frame.label(),
                         ["X", "Y", "Z"][i],
                         offset * e.millimetres_per_unit
                     );
@@ -441,6 +500,7 @@ pub fn show(
                     painter.rect_filled(label, 3., Color32::from_gray(25));
                     painter.galley(label.min + egui::vec2(5., 3.), galley, COLORS[i]);
                     if label.contains(pointer) && state.tool == Tool::Move {
+                        handle_basis = relation_basis;
                         handle = Some((i, None));
                     }
                 }
@@ -469,7 +529,7 @@ pub fn show(
             if state.tool == Tool::Rotate
                 && e.relations
                     .iter()
-                    .any(|r| r.object == id && matches!(r.kind, RelationKind::Orientation))
+                    .any(|r| r.object == id && r.kind.is_orientation())
             {
                 e.status =
                     "Orientation is driven by a relationship; remove it to rotate freely".into();
@@ -490,6 +550,7 @@ pub fn show(
                     keyboard: start_tool.is_some(),
                     step,
                     numeric: String::new(),
+                    basis: if mouse_start { handle_basis } else { basis },
                 });
             }
         }
@@ -527,11 +588,11 @@ pub fn show(
                 let mut movement = Vec3::ZERO;
                 if let Some(i) = d.axis.filter(|_| d.plane.is_none()) {
                     let projected = view
-                        .project(world.translation + axis(i))
+                        .project(world.translation + d.basis * axis(i))
                         .zip(view.project(world.translation))
                         .map(|(a, b)| a - b)
                         .unwrap_or(egui::vec2(1., 0.));
-                    movement[i] = exact
+                    let distance = exact
                         .map(|v| v / e.millimetres_per_unit)
                         .unwrap_or_else(|| {
                             editor::snap_delta(
@@ -540,28 +601,31 @@ pub fn show(
                                 snap,
                             )
                         });
+                    movement = d.basis * axis(i) * distance;
                 } else {
                     let normal = d
                         .plane
-                        .map(axis)
+                        .map(|i| d.basis * axis(i))
                         .unwrap_or(camera_transform.rotation * Vec3::Z);
                     if let Some((a, b)) = plane_hit(&view, d.start, world.translation, normal)
                         .zip(plane_hit(&view, pointer, world.translation, normal))
                     {
                         movement = b - a;
                     }
+                    movement = d.basis.inverse() * movement;
                     for i in 0..3 {
                         movement[i] = editor::snap_delta(movement[i], d.step, snap);
                     }
                     if let Some(i) = d.plane {
                         movement[i] = 0.;
                     }
+                    movement = d.basis * movement;
                 }
                 editor::translate(tree, &mut e.relations, d.id, movement);
             }
             Tool::Rotate => {
                 let i = d.axis.unwrap_or(1);
-                let normal = axis(i);
+                let normal = d.basis * axis(i);
                 let radians = plane_hit(&view, d.start, world.translation, normal)
                     .zip(plane_hit(&view, pointer, world.translation, normal))
                     .and_then(|(a, b)| {

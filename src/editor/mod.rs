@@ -20,15 +20,39 @@ impl Anchor {
         }
     }
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum ConstraintFrame {
+    #[default]
+    World,
+    Reference,
+}
+impl ConstraintFrame {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::World => "World axes",
+            Self::Reference => "Reference axes",
+        }
+    }
+}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum RelationKind {
     Position {
+        #[serde(default)]
+        frame: ConstraintFrame,
         axis: usize,
         own: Anchor,
         target: Anchor,
         offset: f32,
     },
     Orientation,
+    RelativeOrientation {
+        offset: [f32; 4],
+    },
+}
+impl RelationKind {
+    pub fn is_orientation(&self) -> bool {
+        matches!(self, Self::Orientation | Self::RelativeOrientation { .. })
+    }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Relation {
@@ -144,6 +168,7 @@ pub struct Editor {
     pub reference_pick: bool,
     pub relation_reference: Option<u64>,
     pub relation_axis: usize,
+    pub relation_frame: ConstraintFrame,
     pub relation_own: Anchor,
     pub relation_target: Anchor,
     pub relation_offset: f32,
@@ -165,6 +190,7 @@ impl Default for Editor {
             reference_pick: false,
             relation_reference: None,
             relation_axis: 0,
+            relation_frame: ConstraintFrame::Reference,
             relation_own: default(),
             relation_target: default(),
             relation_offset: 0.0,
@@ -201,7 +227,7 @@ impl Editor {
                         RelationKind::Position { axis: a, .. },
                         RelationKind::Position { axis: b, .. },
                     ) => a == b,
-                    (RelationKind::Orientation, RelationKind::Orientation) => true,
+                    (a, b) if a.is_orientation() && b.is_orientation() => true,
                     _ => false,
                 })
         });
@@ -254,28 +280,38 @@ impl Editor {
 }
 
 pub fn bounds(root: &TreeNode, id: u64) -> (Vec3, Vec3) {
+    bounds_in_basis(root, id, Quat::IDENTITY)
+}
+/// Bounds projected onto an orthonormal frame, derived from primitive geometry.
+fn bounds_in_basis(root: &TreeNode, id: u64, basis: Quat) -> (Vec3, Vec3) {
     let n = root.find(id).unwrap();
-    let world = root.world_transform(id).unwrap();
+    let pose = root.world_transform(id).unwrap();
+    let world = Transform::from_translation(basis.inverse() * pose.translation)
+        .with_rotation(basis.inverse() * pose.rotation);
     use crate::scene::tesselate::resources::PrimitiveType;
     if n.primitive_type == PrimitiveType::None {
         if n.children.is_empty() {
             return (world.translation, world.translation);
         }
-        return n.children.iter().map(|c| bounds(root, c.id)).fold(
-            (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY)),
-            |(a, b), (c, d)| (a.min(c), b.max(d)),
-        );
+        return n
+            .children
+            .iter()
+            .map(|c| bounds_in_basis(root, c.id, basis))
+            .fold(
+                (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY)),
+                |(a, b), (c, d)| (a.min(c), b.max(d)),
+            );
     }
     let half = n.half_size();
     if n.primitive_type == PrimitiveType::Sphere {
         return (world.translation - half, world.translation + half);
     }
     if n.primitive_type == PrimitiveType::Cylinder {
-        let up = world.rotation * Vec3::Y;
+        let up = (world.rotation * Vec3::Y).normalize();
         let extents = Vec3::new(
-            (1. - up.x * up.x).max(0.).sqrt(),
-            (1. - up.y * up.y).max(0.).sqrt(),
-            (1. - up.z * up.z).max(0.).sqrt(),
+            (up.y * up.y + up.z * up.z).sqrt(),
+            (up.x * up.x + up.z * up.z).sqrt(),
+            (up.x * up.x + up.y * up.y).sqrt(),
         ) * n.dimensions.cylinder_radius
             + up.abs() * half.y;
         return (world.translation - extents, world.translation + extents);
@@ -305,14 +341,30 @@ pub fn bounds(root: &TreeNode, id: u64) -> (Vec3, Vec3) {
     )
 }
 
-pub fn anchor(root: &TreeNode, reference: Option<u64>, axis: usize, a: Anchor) -> f32 {
+pub fn relation_basis(root: &TreeNode, reference: Option<u64>, frame: ConstraintFrame) -> Quat {
+    if frame == ConstraintFrame::Reference {
+        reference
+            .and_then(|id| root.world_transform(id))
+            .map(|t| t.rotation.normalize())
+            .unwrap_or(Quat::IDENTITY)
+    } else {
+        Quat::IDENTITY
+    }
+}
+pub fn anchor_in_basis(
+    root: &TreeNode,
+    reference: Option<u64>,
+    axis: usize,
+    a: Anchor,
+    basis: Quat,
+) -> f32 {
     let Some(id) = reference else {
         return 0.0;
     };
     match a {
-        Anchor::Center => root.world_transform(id).unwrap().translation[axis],
-        Anchor::Min => bounds(root, id).0[axis],
-        Anchor::Max => bounds(root, id).1[axis],
+        Anchor::Center => (basis.inverse() * root.world_transform(id).unwrap().translation)[axis],
+        Anchor::Min => bounds_in_basis(root, id, basis).0[axis],
+        Anchor::Max => bounds_in_basis(root, id, basis).1[axis],
     }
 }
 pub fn set_world_pose(tree: &mut Tree, id: u64, position: Vec3, rotation: Quat) {
@@ -327,6 +379,12 @@ pub fn set_world_pose(tree: &mut Tree, id: u64, position: Vec3, rotation: Quat) 
 }
 /// Validate the complete dependency graph before mutating any transforms.
 pub fn resolve(tree: &mut Tree, relations: &[Relation]) -> Result<(), String> {
+    let mut candidate = tree.clone();
+    resolve_inner(&mut candidate, relations)?;
+    *tree = candidate;
+    Ok(())
+}
+fn resolve_inner(tree: &mut Tree, relations: &[Relation]) -> Result<(), String> {
     let mut owned = HashSet::new();
     for r in relations {
         if tree.root.find(r.object).is_none()
@@ -340,6 +398,13 @@ pub fn resolve(tree: &mut Tree, relations: &[Relation]) -> Result<(), String> {
                     return Err("Invalid relationship axis or offset".into());
                 }
                 axis
+            }
+            RelationKind::RelativeOrientation { offset } => {
+                let q = Quat::from_array(offset);
+                if !q.is_finite() || q.length_squared() < 1e-8 {
+                    return Err("Invalid relative orientation".into());
+                }
+                3
             }
             RelationKind::Orientation => 3,
         };
@@ -408,33 +473,64 @@ pub fn resolve(tree: &mut Tree, relations: &[Relation]) -> Result<(), String> {
         let world = tree.root.world_transform(id).unwrap();
         let orientation = relations
             .iter()
-            .find(|r| r.object == id && matches!(r.kind, RelationKind::Orientation));
+            .find(|r| r.object == id && r.kind.is_orientation());
         let rotation = orientation
             .map(|r| {
-                r.reference
+                let reference = r
+                    .reference
                     .and_then(|id| tree.root.world_transform(id))
                     .map(|t| t.rotation)
-                    .unwrap_or(Quat::IDENTITY)
+                    .unwrap_or(Quat::IDENTITY);
+                reference
+                    * match r.kind {
+                        RelationKind::RelativeOrientation { offset } => {
+                            Quat::from_array(offset).normalize()
+                        }
+                        _ => Quat::IDENTITY,
+                    }
             })
             .unwrap_or(world.rotation);
         if orientation.is_some() {
             set_world_pose(tree, id, world.translation, rotation);
         }
+        // Solve all driven directions together. Orthogonal elimination preserves
+        // earlier equations and leaves unconstrained directions unchanged.
+        let mut displacement = Vec3::ZERO;
+        let mut directions: Vec<Vec3> = vec![];
         for r in relations.iter().filter(|r| r.object == id) {
             if let RelationKind::Position {
                 axis,
                 own,
                 target,
                 offset,
+                frame,
             } = r.kind
             {
-                let delta = anchor(&tree.root, r.reference, axis, target) + offset
-                    - anchor(&tree.root, Some(id), axis, own);
-                let world = tree.root.world_transform(id).unwrap();
-                let mut p = world.translation;
-                p[axis] += delta;
-                set_world_pose(tree, id, p, rotation);
+                let basis = relation_basis(&tree.root, r.reference, frame);
+                let normal = basis * [Vec3::X, Vec3::Y, Vec3::Z][axis];
+                let residual = anchor_in_basis(&tree.root, r.reference, axis, target, basis)
+                    + offset
+                    - anchor_in_basis(&tree.root, Some(id), axis, own, basis);
+                let mut direction = normal;
+                for previous in &directions {
+                    direction -= *previous * previous.dot(direction);
+                }
+                if direction.length_squared() < 1e-6 {
+                    return Err(
+                        "Position relationships drive parallel directions; choose independent axes"
+                            .into(),
+                    );
+                }
+                displacement += direction
+                    * ((residual - normal.dot(displacement)) / direction.length_squared());
+                directions.push(direction.normalize());
             }
+        }
+        if !directions.is_empty() {
+            if !displacement.is_finite() {
+                return Err("Invalid constrained position".into());
+            }
+            set_world_pose(tree, id, world.translation + displacement, rotation);
         }
     }
     Ok(())
@@ -443,8 +539,15 @@ pub fn resolve(tree: &mut Tree, relations: &[Relation]) -> Result<(), String> {
 pub fn translate(tree: &mut Tree, relations: &mut [Relation], id: u64, delta: Vec3) {
     let world = tree.root.world_transform(id).unwrap();
     for r in relations.iter_mut().filter(|r| r.object == id) {
-        if let RelationKind::Position { axis, offset, .. } = &mut r.kind {
-            *offset += delta[*axis];
+        if let RelationKind::Position {
+            axis,
+            offset,
+            frame,
+            ..
+        } = &mut r.kind
+        {
+            let basis = relation_basis(&tree.root, r.reference, *frame);
+            *offset += (basis.inverse() * delta)[*axis];
         }
     }
     set_world_pose(tree, id, world.translation + delta, world.rotation);
@@ -519,6 +622,7 @@ mod tests {
                 object: b,
                 reference: Some(a),
                 kind: RelationKind::Position {
+                    frame: ConstraintFrame::World,
                     axis: 1,
                     own: Anchor::Center,
                     target: Anchor::Max,
@@ -559,6 +663,7 @@ mod tests {
                 object: b,
                 reference: None,
                 kind: RelationKind::Position {
+                    frame: ConstraintFrame::World,
                     axis: 0,
                     own: Anchor::Center,
                     target: Anchor::Center,
@@ -601,6 +706,7 @@ mod tests {
                 object: b,
                 reference: Some(a),
                 kind: RelationKind::Position {
+                    frame: ConstraintFrame::World,
                     axis: 0,
                     own: Anchor::Center,
                     target: Anchor::Center,
@@ -617,5 +723,171 @@ mod tests {
         e.duplicate(&mut t);
         assert_ne!(e.selected, Some(b));
         assert_eq!(t.root.children.len(), 2);
+    }
+    #[test]
+    fn local_mount_follows_plate_and_preserves_offsets_through_history_and_reopen() {
+        let mut document =
+            Document::parse(include_str!("../../examples/tilted-mount.fforge.json")).unwrap();
+        let mut e = Editor::default();
+        let mut tree = document.tree.clone();
+        document.clone().restore(&mut tree, &mut e);
+        let plate_rotation = Quat::from_euler(EulerRot::XYZ, 0.4, 0.7, -0.3);
+        let plate_position = Vec3::new(12., -3., 5.);
+        let plate = tree.root.find_mut(1).unwrap();
+        plate.transform = Transform::from_translation(plate_position).with_rotation(plate_rotation);
+        plate.dimensions.size[1] = 24.;
+        resolve(&mut tree, &e.relations).unwrap();
+        let tilt = Quat::from_rotation_z(-20_f32.to_radians());
+        for (id, local_position, local_rotation) in [
+            (2, Vec3::new(0., 13., 0.), tilt),
+            (4, Vec3::new(-28., 0., 0.), Quat::IDENTITY),
+            (5, Vec3::new(28., 0., 0.), Quat::IDENTITY),
+        ] {
+            let pose = tree.root.world_transform(id).unwrap();
+            assert!(pose
+                .translation
+                .abs_diff_eq(plate_position + plate_rotation * local_position, 2e-5));
+            assert!(pose
+                .rotation
+                .abs_diff_eq(plate_rotation * local_rotation, 1e-5));
+        }
+        // The same world delta used by pointer and keyboard handles edits the
+        // local gap, leaving lateral attachment and the relative tilt intact.
+        let before = Document::capture(&tree, &e);
+        translate(
+            &mut tree,
+            &mut e.relations,
+            2,
+            plate_rotation * Vec3::Y * 2.,
+        );
+        let boss = tree.root.world_transform(2).unwrap();
+        assert!(
+            (plate_rotation.inverse() * (boss.translation - plate_position))
+                .abs_diff_eq(Vec3::Y * 15., 3e-5)
+        );
+        assert!(e.relations.iter().any(|r| r.object == 2 && matches!(r.kind, RelationKind::Position {axis:1, offset, ..} if (offset-3.).abs()<1e-5)));
+        // Escape restores the complete drag snapshot, including edited offsets.
+        before.clone().restore(&mut tree, &mut e);
+        assert_eq!(
+            before.fingerprint(),
+            Document::capture(&tree, &e).fingerprint()
+        );
+        translate(
+            &mut tree,
+            &mut e.relations,
+            2,
+            plate_rotation * Vec3::Y * 2.,
+        );
+        e.commit(before.clone());
+        e.undo(&mut tree);
+        assert_eq!(
+            before.fingerprint(),
+            Document::capture(&tree, &e).fingerprint()
+        );
+        e.redo(&mut tree);
+        document = Document::parse(&Document::capture(&tree, &e).fingerprint()).unwrap();
+        let loaded = document.tree.root.world_transform(2).unwrap();
+        assert!(loaded.translation.abs_diff_eq(boss.translation, 3e-5));
+        assert!(loaded.rotation.abs_diff_eq(boss.rotation, 1e-5));
+    }
+
+    #[test]
+    fn mixed_frames_solve_together_and_parallel_constraints_fail_atomically() {
+        let (mut tree, reference, object) = sample();
+        tree.root.find_mut(reference).unwrap().transform.rotation = Quat::from_rotation_z(0.7);
+        let mut e = Editor::default();
+        for (axis, frame, offset) in [
+            (0, ConstraintFrame::World, 4.),
+            (1, ConstraintFrame::Reference, 2.),
+        ] {
+            e.add_relation(
+                &mut tree,
+                Relation {
+                    object,
+                    reference: Some(reference),
+                    kind: RelationKind::Position {
+                        axis,
+                        frame,
+                        own: Anchor::Center,
+                        target: Anchor::Center,
+                        offset,
+                    },
+                },
+            )
+            .unwrap();
+        }
+        let position = tree.root.world_transform(object).unwrap().translation;
+        assert!((position.x - 4.).abs() < 1e-5);
+        assert!(((Quat::from_rotation_z(-0.7) * position).y - 2.).abs() < 1e-5);
+        let before = serde_json::to_string(&tree).unwrap();
+        let mut candidate = e.relations.clone();
+        candidate[1].kind = RelationKind::Position {
+            axis: 1,
+            frame: ConstraintFrame::Reference,
+            own: Anchor::Center,
+            target: Anchor::Center,
+            offset: 3.,
+        };
+        // A 90-degree reference Y axis duplicates world X; no partial mutation.
+        tree.root.find_mut(reference).unwrap().transform.rotation =
+            Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+        let invalid_before = serde_json::to_string(&tree).unwrap();
+        assert!(resolve(&mut tree, &candidate)
+            .unwrap_err()
+            .contains("parallel"));
+        assert_eq!(invalid_before, serde_json::to_string(&tree).unwrap());
+        assert_ne!(before, invalid_before);
+    }
+
+    #[test]
+    fn projected_primitive_anchors_and_legacy_projects_remain_stable() {
+        let (mut tree, reference, object) = sample();
+        let rotation = Quat::from_euler(EulerRot::XYZ, 0.3, -0.6, 0.7);
+        tree.root.find_mut(reference).unwrap().transform.rotation = rotation;
+        tree.root.find_mut(object).unwrap().transform.rotation = rotation;
+        let mut e = Editor::default();
+        e.add_relation(
+            &mut tree,
+            Relation {
+                object,
+                reference: Some(reference),
+                kind: RelationKind::Position {
+                    axis: 1,
+                    frame: ConstraintFrame::Reference,
+                    own: Anchor::Min,
+                    target: Anchor::Max,
+                    offset: 2.,
+                },
+            },
+        )
+        .unwrap();
+        let basis = relation_basis(&tree.root, Some(reference), ConstraintFrame::Reference);
+        assert!(
+            (anchor_in_basis(&tree.root, Some(object), 1, Anchor::Min, basis)
+                - anchor_in_basis(&tree.root, Some(reference), 1, Anchor::Max, basis)
+                - 2.)
+                .abs()
+                < 1e-5
+        );
+        let legacy =
+            Document::parse(include_str!("../../examples/blended-mount.fforge.json")).unwrap();
+        assert!(legacy.relations.iter().all(|r| !matches!(
+            r.kind,
+            RelationKind::Position {
+                frame: ConstraintFrame::Reference,
+                ..
+            }
+        )));
+        assert!(legacy
+            .relations
+            .iter()
+            .any(|r| matches!(r.kind, RelationKind::Orientation)));
+        let mut invalid = serde_json::to_value(Document::capture(&tree, &e)).unwrap();
+        invalid["relations"][0]["kind"] =
+            serde_json::json!({"RelativeOrientation":{"offset":[0,0,0,0]}});
+        assert!(Document::parse(&invalid.to_string())
+            .err()
+            .unwrap()
+            .contains("Invalid relative orientation"));
     }
 }
