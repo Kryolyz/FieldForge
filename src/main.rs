@@ -44,8 +44,10 @@ fn main() {
             }),
             ..default()
         }))
+        .add_plugins(bevy::diagnostic::FrameTimeDiagnosticsPlugin::default())
         .add_plugins(EguiPlugin)
         .add_plugins(ScenePlugin)
+        .add_plugins(scene::sdf::SdfViewportPlugin)
         .add_plugins(UiPlugin)
         .add_systems(
             Update,

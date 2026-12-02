@@ -5,6 +5,7 @@
 // use bevy::render::render_asset::RenderAssetUsages;
 
 // mod components;
+pub mod sdf;
 pub mod tesselate;
 // pub use crate::scene::tesselate::shapes;
 

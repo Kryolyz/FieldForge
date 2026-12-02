@@ -402,6 +402,8 @@ fn editor_ui(
     mut tree: ResMut<Tree>,
     mut e: ResMut<Editor>,
     mut state: ResMut<viewport::ViewportState>,
+    mut renderer: ResMut<crate::scene::sdf::ViewportRender>,
+    diagnostics: Res<bevy::diagnostic::DiagnosticsStore>,
     mut camera_query: Query<
         (
             &mut Camera,
@@ -473,6 +475,10 @@ fn editor_ui(
     });
     egui::SidePanel::left("objects").default_width(205.).width_range(160.0..=340.).show(ctx,|ui| {ui.add_enabled_ui(!active,|ui| {
   ui.heading("Objects");let mut selected=e.selected;
+  ui.horizontal(|ui| { ui.selectable_value(&mut renderer.mode,crate::scene::sdf::ViewMode::Implicit,"Direct surface"); ui.selectable_value(&mut renderer.mode,crate::scene::sdf::ViewMode::Mesh,"Mesh"); });
+  if renderer.mode==crate::scene::sdf::ViewMode::Implicit { egui::ComboBox::from_id_source("surface_debug").selected_text(["Studio", "Normals", "Tracing cost"][renderer.diagnostic as usize]).show_ui(ui,|ui| { for (i,label) in ["Studio", "Normals", "Tracing cost"].into_iter().enumerate() { ui.selectable_value(&mut renderer.diagnostic,i as u32,label); } }); }
+  ui.small(&renderer.message);
+  if let Some(milliseconds)=diagnostics.get(&bevy::diagnostic::FrameTimeDiagnosticsPlugin::FRAME_TIME).and_then(|d|d.smoothed()) {ui.small(format!("{milliseconds:.1} ms / frame"));}
   egui::ScrollArea::vertical().id_source("tree_scroll").max_height((ui.available_height()-250.).max(100.)).show(ui,|ui| {tree_row(ui,&mut tree.root,&mut selected);});e.selected=selected;
   ui.separator();ui.checkbox(&mut e.show_operands,"Show operand outlines");
   ui.checkbox(&mut state.show_blend_regions,"Highlight STEP blend regions");

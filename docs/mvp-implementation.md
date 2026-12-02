@@ -152,3 +152,18 @@ Implementation and verification results will be recorded here as work lands.
   without partially applying transforms. Undo, cancel snapshots, and project
   serialization include the new relationship data.
 - See [reference frames](reference-frames.md) for controls and acceptance checks.
+
+### Direct implicit viewport
+
+- Added a default GPU sphere-traced view, mesh fallback/switching, normals and
+  tracing-cost views, and a live frame-time display.
+- Compile the existing resolved graph into bounded postfix GPU instructions;
+  preserve primitive origins, rigid transforms, Boolean order, and blend laws.
+- Added perspective/orthographic rays, conservative bounds, pixel-relative hit
+  precision, local hit refinement, depth output, studio shading, ambient
+  occlusion, and FXAA. Direct mode skips CPU tessellation.
+- Actual GPU tests compare CPU/WGSL fields and render offscreen images, validate
+  depth against the source field, and read the real Bevy material framebuffer
+  with a viewport offset. No desktop input automation is needed for these checks.
+- Larger-scene acceleration and interaction-driven resolution remain future
+  work. See [rendering and curved Booleans](rendering-and-curved-booleans.md).

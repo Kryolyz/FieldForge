@@ -20,7 +20,7 @@ pub struct ScenePlugin;
 pub struct RegenerateSceneEvent;
 
 #[derive(Component)]
-struct SceneMesh;
+pub(crate) struct SceneMesh;
 
 impl Plugin for ScenePlugin {
     fn build(&self, app: &mut App) {
@@ -32,7 +32,7 @@ impl Plugin for ScenePlugin {
 }
 
 #[derive(Resource, Default)]
-struct MeshGeneration {
+pub(crate) struct MeshGeneration {
     revision: u64,
     pending: Option<(u64, Mutex<mpsc::Receiver<Result<Option<Mesh>, String>>>)>,
     queued: Option<Tree>,
@@ -46,18 +46,31 @@ fn build_mesh(tree: &Tree) -> Result<Option<Mesh>, String> {
     }
 }
 #[allow(clippy::too_many_arguments)]
-fn regenerate_scene(
+pub(crate) fn regenerate_scene(
     mut events: EventReader<RegenerateSceneEvent>,
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     scene_meshes: Query<Entity, With<SceneMesh>>,
     tree: Res<Tree>,
+    renderer: Option<Res<crate::scene::sdf::ViewportRender>>,
     mut generation: Local<MeshGeneration>,
     mut editor: Option<ResMut<crate::editor::Editor>>,
     event_loop: Option<NonSend<bevy::winit::EventLoopProxy<bevy::winit::WakeUp>>>,
 ) {
-    if events.read().count() > 0 {
+    let dirty = events.read().count() > 0;
+    if renderer.is_some_and(|r| !r.mesh_active) {
+        if dirty {
+            generation.revision += 1;
+        }
+        generation.queued = None;
+        generation.pending = None;
+        for entity in &scene_meshes {
+            commands.entity(entity).despawn();
+        }
+        return;
+    }
+    if dirty {
         generation.revision += 1;
         generation.queued = Some(tree.clone());
     }
@@ -213,6 +226,7 @@ fn setup(mut commands: Commands, window: Query<&Window>) {
                 ..default()
             },
             Main3DCameraMarker,
+            bevy::core_pipeline::fxaa::Fxaa::default(),
         ))
         .insert(OrbitCamera {
             target,
@@ -294,6 +308,38 @@ mod tests {
         assert!(app.world().get_entity(other_mesh).is_some());
     }
 
+    #[test]
+    fn direct_surface_skips_mesh_work_and_switching_back_generates_a_mesh() {
+        let mut app = App::new();
+        app.insert_resource(Tree::new("Root"))
+            .init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<StandardMaterial>>()
+            .init_resource::<crate::scene::sdf::ViewportRender>()
+            .add_event::<RegenerateSceneEvent>()
+            .add_systems(PostUpdate, regenerate_scene);
+        app.world_mut()
+            .resource_mut::<Tree>()
+            .root
+            .add_child(TreeNode {
+                primitive_type: PrimitiveType::Sphere,
+                ..default()
+            });
+        app.world_mut().send_event(RegenerateSceneEvent);
+        app.update();
+        assert!(scene_extents(app.world_mut()).is_none());
+        app.world_mut()
+            .resource_mut::<crate::scene::sdf::ViewportRender>()
+            .mesh_active = true;
+        app.world_mut().send_event(RegenerateSceneEvent);
+        settle(&mut app);
+        assert!(scene_extents(app.world_mut()).is_some());
+        app.world_mut()
+            .resource_mut::<crate::scene::sdf::ViewportRender>()
+            .mesh_active = false;
+        app.world_mut().send_event(RegenerateSceneEvent);
+        app.update();
+        assert!(scene_extents(app.world_mut()).is_none());
+    }
     #[test]
     fn child_translation_is_relative_to_its_rotated_parent() {
         let mut tree = Tree::new("Root");
