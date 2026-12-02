@@ -3,6 +3,7 @@
 
 use bevy::{prelude::*, winit::WinitSettings};
 mod boss_step;
+mod composed_step;
 mod curved_step;
 mod editor;
 mod scene;

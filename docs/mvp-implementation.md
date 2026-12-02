@@ -167,3 +167,14 @@ Implementation and verification results will be recorded here as work lands.
   with a viewport offset. No desktop input automation is needed for these checks.
 - Larger-scene acceleration and interaction-driven resolution remain future
   work. See [rendering and curved Booleans](rendering-and-curved-booleans.md).
+
+### Composable curved STEP
+
+- Added recursive supported curved subtrees inside hard Union/Difference/
+  Intersection/XOR graphs, preserving transforms, units, and operand order.
+- Added a constrained example with a bore crossing the tilted rational patches.
+- Construction guides now traverse composed packets and name their pre-trim scope.
+- Validate subtrees before trimming; validate the imported complete result with
+  source-boundary distances and imported surface position/normal probes checked
+  by the authoritative Rust field. Replace the destination only after all checks.
+- See [composed curved STEP](composed-step.md) for scope, numerical limits, and tests.

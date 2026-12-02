@@ -114,3 +114,16 @@ special case.
 Keep the current polynomial blend law. It already permits the tilted boss's exact
 rational patches, and replacing it would change saved models without resolving
 general trimming or interacting-blend topology.
+
+## Composable curved solids: implemented milestone
+
+Curved STEP now recursively builds supported curved subtrees inside hard Boolean
+graphs. Union, Difference, Intersection, and XOR can combine analytic operands,
+the supported sphere blend, and the supported cylinder/plane blend. Rigid parent
+transforms and units remain in their original graph order. Existing successful
+whole-model exports retain their specialized representation and reports.
+
+See [composed curved STEP](composed-step.md) and open
+`examples/composed-mount.fforge.json` for a bore crossing the tilted transition.
+Smooth operations between already-blended bodies and general surface fitting
+remain future work. The original polynomial blend law is unchanged.

@@ -87,8 +87,9 @@ guarantees for other models.
 - This sphere reconstruction path handles one active smooth union of exactly two
   spheres. The separate [boss/plate path](boss-step.md) supports that specific
   cylinder/box family. Other
-  primitive combinations, smooth intersection/subtraction, additional Boolean
-  operands, and nested active blends are unsupported.
+  primitive combinations, smooth intersection/subtraction, and nested active
+  blends remain unsupported. Additional hard Boolean operands are supported
+  through [composition](composed-step.md).
 - Arbitrary sphere-center directions, parent rotations/translations, differing
   radii, unit scaling, and previously resolved constraints are supported.
 - Coincident centers, containment, a pinched/disconnected result, a blend too
@@ -131,3 +132,13 @@ The perpendicular cylinder/box family uses an exact local profile and shared
 CAD trimming boundaries. [Tilted cylinder/plane blends](tilted-step.md) now use
 four exact rational biquadratic patches. Arbitrary sphere–box and general
 support-surface blends still require further patch constructions or fitting.
+
+## Composition with hard Booleans
+
+The supported curved construction can now be used as a subtree of a larger hard
+Boolean graph. Cuts may intersect its transition; the restricted whole-model
+mounting-hole clearance rules do not prohibit these explicit outer cuts. The
+base curved construction must still meet its own cap/edge/blend limits. See
+[composed curved STEP](composed-step.md) for the separate complete-result
+validation contract and examples. Surface intersections and trimming use CAD
+kernel tolerances; this does not make every new intersection curve exact.

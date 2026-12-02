@@ -156,6 +156,6 @@ if __name__=='__main__':
             ('near_parallel',lambda root:root['children'][0]['children'][1]['transform'].__setitem__(1,[0,0,-sin(.7),cos(.7)]),'transversely'),
             ('edge',lambda root:root['children'][0]['children'][1]['transform'][0].__setitem__(0,35),'plate edges'),
             ('cap',lambda root:root['children'][0]['children'][1]['dimensions'].__setitem__('cylinder_height',8),'Bury the boss'),
-            ('hole_blend',lambda root:root['children'][1]['transform'][0].__setitem__(0,8),'clear of the boss')]:
+]:
             variant=deepcopy(model);variant['relations']=[];change(variant['tree']['root']);run(executable,folder,variant,name,error=message)
     print('Tilted STEP suite passed: exact rational patches, independent field/normals/volume, angles, azimuth, units, dimensions, nesting, Unicode, downstream bore and safe rejection')

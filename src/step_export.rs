@@ -54,68 +54,102 @@ pub fn blend_guides(
     tolerance: f64,
 ) -> Result<(Vec<Vec<Vec3>>, String), String> {
     let prepared = PreparedStep::curved(tree, scale, tolerance)?;
-    let p = &prepared.0["root"]["primitive"];
-    let vector = |value: &Value| -> Vec3 {
+    fn vector(value: &Value) -> Vec3 {
         Vec3::new(
-            value[0].as_f64().unwrap_or(0.0) as f32,
-            value[1].as_f64().unwrap_or(0.0) as f32,
-            value[2].as_f64().unwrap_or(0.0) as f32,
+            value[0].as_f64().unwrap_or(0.) as f32,
+            value[1].as_f64().unwrap_or(0.) as f32,
+            value[2].as_f64().unwrap_or(0.) as f32,
         )
-    };
-    if p["kind"] == "curved_boss" {
-        let rings = p["preview_rings_mm"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|ring| {
-                ring.as_array()
-                    .unwrap()
-                    .iter()
-                    .map(|point| vector(point) / scale as f32)
-                    .collect()
-            })
-            .collect();
-        return Ok((
-            rings,
-            format!(
-                "{} · STEP tolerance {tolerance:.5} mm",
-                if p["tilted"] == true {
-                    "Exact rational blend patches"
-                } else {
-                    "Exact Bézier blend"
-                }
-            ),
-        ));
     }
-    if p["kind"] == "curved_spheres" {
-        let axis = vector(&p["axis"]).normalize();
-        let origin = vector(&p["origin_mm"]);
-        let side = axis
-            .cross(if axis.y.abs() < 0.9 { Vec3::Y } else { Vec3::X })
-            .normalize();
-        let up = axis.cross(side);
-        let profile = p["reference_profile"].as_array().unwrap();
-        let mut rings = vec![];
-        for i in 0..=6 {
-            let sample = &profile[i * (profile.len() - 1) / 6];
-            let z = sample[0].as_f64().unwrap() as f32;
-            let radius = sample[1].as_f64().unwrap() as f32;
-            rings.push(
-                (0..=48)
-                    .map(|j| {
-                        let a = j as f32 / 48.0 * std::f32::consts::TAU;
-                        (origin + axis * z + (side * a.cos() + up * a.sin()) * radius)
-                            / scale as f32
-                    })
-                    .collect(),
-            );
+    fn collect(
+        node: &Value,
+        parent: Transform,
+        scale: f32,
+        guides: &mut Vec<Vec<Vec3>>,
+        labels: &mut Vec<&'static str>,
+    ) {
+        let q = &node["rotation_xyzw"];
+        let local = Transform::from_translation(vector(&node["translation"])).with_rotation(
+            Quat::from_xyzw(
+                q[0].as_f64().unwrap() as f32,
+                q[1].as_f64().unwrap() as f32,
+                q[2].as_f64().unwrap() as f32,
+                q[3].as_f64().unwrap() as f32,
+            )
+            .normalize(),
+        );
+        let world = parent.mul_transform(local);
+        let p = &node["primitive"];
+        if p["kind"] == "curved_boss" {
+            for ring in p["preview_rings_mm"].as_array().unwrap() {
+                guides.push(
+                    ring.as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|p| world.transform_point(vector(p) / scale))
+                        .collect(),
+                );
+            }
+            labels.push(if p["tilted"] == true {
+                "Exact rational blend patches"
+            } else {
+                "Exact Bézier blend"
+            });
+        } else if p["kind"] == "curved_spheres" {
+            let axis = vector(&p["axis"]).normalize();
+            let origin = vector(&p["origin_mm"]);
+            let side = axis
+                .cross(if axis.y.abs() < 0.9 { Vec3::Y } else { Vec3::X })
+                .normalize();
+            let up = axis.cross(side);
+            let profile = p["reference_profile"].as_array().unwrap();
+            for i in 0..=6 {
+                let sample = &profile[i * (profile.len() - 1) / 6];
+                let z = sample[0].as_f64().unwrap() as f32;
+                let radius = sample[1].as_f64().unwrap() as f32;
+                guides.push(
+                    (0..=48)
+                        .map(|j| {
+                            let a = j as f32 / 48. * std::f32::consts::TAU;
+                            world.transform_point(
+                                (origin + axis * z + (side * a.cos() + up * a.sin()) * radius)
+                                    / scale,
+                            )
+                        })
+                        .collect(),
+                );
+            }
+            labels.push("Fitted sphere blend");
         }
-        return Ok((
-            rings,
-            format!("Fitted sphere blend · STEP tolerance {tolerance:.5} mm"),
-        ));
+        for child in node["children"].as_array().unwrap() {
+            collect(child, world, scale, guides, labels);
+        }
     }
-    Ok((vec![], "Analytic STEP surfaces".into()))
+    let mut guides = vec![];
+    let mut labels = vec![];
+    collect(
+        &prepared.0["root"],
+        Transform::IDENTITY,
+        scale as f32,
+        &mut guides,
+        &mut labels,
+    );
+    let label = if prepared.0.get("composition").is_some() {
+        format!(
+            "{} curved construction guides before Boolean trimming",
+            labels.len()
+        )
+    } else {
+        labels
+            .first()
+            .copied()
+            .unwrap_or("Analytic STEP surfaces")
+            .to_string()
+    };
+    Ok((
+        guides,
+        format!("{label} · STEP tolerance {tolerance:.5} mm"),
+    ))
 }
 
 pub fn report_summary(report: &Value) -> String {
@@ -215,21 +249,39 @@ impl PreparedStep {
         if let Ok(exact) = Self::new(tree, millimetres_per_unit) {
             return Ok(exact);
         }
-        if crate::boss_step::applies(tree) {
-            crate::boss_step::prepare(tree, millimetres_per_unit, tolerance_mm).map(Self)
-        } else {
-            crate::curved_step::prepare(tree, millimetres_per_unit, tolerance_mm).map(Self)
+        let legacy = prepare_curved_family(tree, millimetres_per_unit, tolerance_mm);
+        match legacy {
+            Ok(value) => Ok(Self(value)),
+            Err(_) => {
+                crate::composed_step::prepare(tree, millimetres_per_unit, tolerance_mm).map(Self)
+            }
         }
     }
     pub fn write(self, output: &Path) -> Result<(), String> {
         self.write_with_report(output).map(|_| ())
     }
     pub fn write_with_report(self, output: &Path) -> Result<Option<Value>, String> {
-        write_step(&self.0, output)
+        if self.0.get("composition").is_some() {
+            crate::composed_step::write(&self.0, output)
+        } else {
+            write_step(&self.0, output)
+        }
     }
 }
 
-fn write_step(input: &Value, output: &Path) -> Result<Option<Value>, String> {
+pub(crate) fn prepare_curved_family(
+    tree: &Tree,
+    scale: f64,
+    tolerance: f64,
+) -> Result<Value, String> {
+    if crate::boss_step::applies(tree) {
+        crate::boss_step::prepare(tree, scale, tolerance)
+    } else {
+        crate::curved_step::prepare(tree, scale, tolerance)
+    }
+}
+
+pub(crate) fn write_step(input: &Value, output: &Path) -> Result<Option<Value>, String> {
     let python = python_executable();
     let mut command = Command::new(&python);
     #[cfg(windows)]
@@ -239,10 +291,11 @@ fn write_step(input: &Value, output: &Path) -> Result<Option<Value>, String> {
         command.creation_flags(CREATE_NO_WINDOW);
     }
     let backend = format!(
-        "{}\n{}\n{}\n{}",
+        "{}\n{}\n{}\n{}\n{}",
         include_str!("curved_step.py"),
         include_str!("boss_step.py"),
         include_str!("tilted_step.py"),
+        include_str!("composed_step.py"),
         include_str!("step_export.py")
     );
     // Stream bundled source separately from JSON to avoid Windows' command-line
@@ -302,7 +355,7 @@ fn python_executable() -> OsString {
     "python".into()
 }
 
-fn encode_node(node: &TreeNode, scale: f64) -> Result<Option<Value>, String> {
+pub(crate) fn encode_node(node: &TreeNode, scale: f64) -> Result<Option<Value>, String> {
     let dimension = |value: f32, label: &str| -> Result<f64, String> {
         let value = value as f64;
         if !value.is_finite() || value <= 0.0 {
@@ -368,6 +421,18 @@ fn encode_node(node: &TreeNode, scale: f64) -> Result<Option<Value>, String> {
             ))
         }
     };
+    let (translation, rotation) = node_placement(node, scale)?;
+
+    Ok(Some(json!({
+        "name": node.name,
+        "primitive": primitive,
+        "operation": operation,
+        "translation": translation,
+        "rotation_xyzw": rotation,
+        "children": children
+    })))
+}
+fn node_placement(node: &TreeNode, scale: f64) -> Result<([f64; 3], [f64; 4]), String> {
     let translation = node.transform.translation.as_dvec3();
     let rotation = node.transform.rotation.as_dquat();
     if node.transform.scale != Vec3::ONE {
@@ -387,15 +452,15 @@ fn encode_node(node: &TreeNode, scale: f64) -> Result<Option<Value>, String> {
         ));
     }
 
-    Ok(Some(json!({
-        "name": node.name,
-        "primitive": primitive,
-        "operation": operation,
-        "translation": translation.to_array(),
-        "rotation_xyzw": rotation.normalize().to_array(),
-        "children": children
-    })))
+    Ok((translation.to_array(), rotation.normalize().to_array()))
 }
+pub(crate) fn group_header(node: &TreeNode, scale: f64) -> Result<Value, String> {
+    let (translation, rotation) = node_placement(node, scale)?;
+    Ok(
+        json!({"name":node.name,"primitive":null,"operation":"union","translation":translation,"rotation_xyzw":rotation,"children":[]}),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

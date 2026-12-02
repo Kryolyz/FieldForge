@@ -68,7 +68,11 @@ certified global error bound. `analytic_profile=true` identifies this path;
 
 ## Scope checks
 
-The exporter reports an error rather than changing the model when:
+The specialized whole-model path applies these checks. If its mounting-hole
+rules do not match, composition may instead encode the valid base blend followed
+by explicit hard cuts; see [composed curved STEP](composed-step.md).
+
+The base curved construction is rejected rather than changed when:
 
 - The boss is nearly parallel to the plate, its expanded footprint reaches a
   plate edge, or its caps are too close to the blend.
@@ -79,9 +83,9 @@ The exporter reports an error rather than changing the model when:
 - Features are too small for the requested tolerance, transforms/dimensions are
   invalid, or the scene uses another unsupported operation or primitive.
 
-These restrictions ensure the cylinder cap, box edges, and holes do not alter
-the local two-distance blend. Edge/corner blends, arbitrary cutters through the
-transition, and interacting blends remain future work.
+These restrictions describe the specialized whole-part layout. Composition
+supports outer cutters through the transition, blind holes, and coincident
+cutters. Edge/corner blends and interacting smooth blends remain future work.
 
 ## Viewport feedback
 
@@ -115,3 +119,13 @@ For the canonical part, the measured field/read-back discrepancy is near
 floating-point precision. Rotated models also incur the project's existing
 single-precision transform storage. The requested tolerance still governs
 acceptance.
+
+## Composition with hard Booleans
+
+The supported curved construction can now be used as a subtree of a larger hard
+Boolean graph. Cuts may intersect its transition; the restricted whole-model
+mounting-hole clearance rules do not prohibit these explicit outer cuts. The
+base curved construction must still meet its own cap/edge/blend limits. See
+[composed curved STEP](composed-step.md) for the separate complete-result
+validation contract and examples. Surface intersections and trimming use CAD
+kernel tolerances; this does not make every new intersection curve exact.

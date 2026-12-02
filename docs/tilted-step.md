@@ -91,8 +91,9 @@ imported result against a separately written field formula and volume expression
   example attaches its boss and hole cutters to the plate frame and preserves
   the boss tilt with a relative orientation relationship. Older world-axis
   relationships retain their original meaning. See [reference frames](reference-frames.md).
-- Arbitrary support surfaces, blends reaching box corners/edges, interacting
-  blends, and cuts through the transition remain unsupported.
+- Arbitrary support surfaces, blends reaching box corners/edges, and interacting
+  smooth blends remain unsupported. Outer hard cuts through the transition are
+  supported through [composition](composed-step.md).
 
 The mathematical patches are exact for the accepted configuration. The CAD
 kernel and validation are numerical: `certified_bound=false` remains explicit.
@@ -122,3 +123,13 @@ checked in the returned quality report.
 
 Verification is headless through Open Cascade. Native editor interaction and
 import into another CAD application remain separate checks.
+
+## Composition with hard Booleans
+
+The supported curved construction can now be used as a subtree of a larger hard
+Boolean graph. Cuts may intersect its transition; the restricted whole-model
+mounting-hole clearance rules do not prohibit these explicit outer cuts. The
+base curved construction must still meet its own cap/edge/blend limits. See
+[composed curved STEP](composed-step.md) for the separate complete-result
+validation contract and examples. Surface intersections and trimming use CAD
+kernel tolerances; this does not make every new intersection curve exact.

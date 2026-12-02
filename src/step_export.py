@@ -154,6 +154,8 @@ def combine(left, right, operation, node_name):
     # surfaces. Never approximate a curved face with a triangular patch.
     boolean.SimplifyResult(True, True)
     result = regularized_result(boolean.Shape())
+    if result is None and operation == "union":
+        raise ValueError(f"node {node_name!r}: CAD union produced no solids; this contact configuration is unsupported")
     if result is not None:
         validate_solid(result, f"node {node_name!r}, {operation}")
     return result
@@ -165,6 +167,8 @@ def build_shape(node, scale):
     if primitive:
         try:
             result = primitive_shape(primitive, scale)
+            if primitive['kind']=='curved_spheres': validate_curved_readback(result,primitive)
+            elif primitive['kind']=='curved_boss': validate_boss_readback(result,primitive)
             validate_solid(result, "primitive")
         except Exception as error:
             raise ValueError(f"node {node['name']!r}: {error}") from error
@@ -221,7 +225,9 @@ def write_step(scene, destination):
             raise ValueError("STEP read-back changed the solid count or volume")
         primitive = scene["root"]["primitive"]
         report = None
-        if primitive and primitive["kind"] == "curved_spheres":
+        if 'composition' in scene:
+            report=validate_composed_readback(reader.OneShape(),scene)
+        elif primitive and primitive["kind"] == "curved_spheres":
             report = validate_curved_readback(reader.OneShape(), primitive)
         elif primitive and primitive["kind"] == "curved_boss":
             report = validate_boss_readback(reader.OneShape(), primitive)
